@@ -1,8 +1,11 @@
-/** PR-10K.8B3 — local XLSX preview for authenticated Monthly Report.
- * No backend API calls, persistence, export, import POST or write controls.
- * React unmounts this component on reporting-period change (key=period.id).
+/** PR-10K.8B5E.5 — accepted local Excel preview plus TEST-only server review.
+ * An explicit action sends synthetic test-source rows via the authenticated API.
+ * Prepare can write audit metadata only; no Commit or meter-reading writes.
+ * React remounts on reporting-period change (key=period.id).
  */
 import { useMemo, useRef, useState } from 'react';
+import { api } from '../services/api';
+import { sha256OfXlsxBuffer,buildB5E5ServerRequest,safeServerPreviewCounts,safePreparedBatch,SERVER_PREVIEW_PATH,SERVER_PREPARE_PATH } from '../utils/externalWaterServerReviewRequest.mjs';
 import { parseExternalWaterWorksheet } from '../utils/externalWaterXlsxParser.mjs';
 import { readRawExternalWaterWorksheet } from '../utils/externalWaterRawOOXML.mjs';
 import { assertFilePeriod, buildSourceOnlyPreview, PREVIEW_STATES } from '../utils/externalWaterImportPreviewModel.mjs';
@@ -21,6 +24,7 @@ const I18N = {
     empty: 'Nav rādāmu ierakstu.', truncated: 'Parādītas pirmās 60 rindas no atlases.',
     error: 'Failu nevar apstrādāt', awaiting: 'Izvēlieties .xlsx failu no šīs ierīces; faila ceļš netiek saglabāts.',
     noPeriod: 'Pirms faila izvēles norādiet pārskata periodu.',
+    serverTitle:'Servera pārbaude (TEST)', serverCheck:'Pārbaudīt ar TEST serveri', serverPrepare:'Sagatavot importa partiju (tikai audits)', serverNote:'Servera pārbaude pārsūta atlasītos skaitītāju datus uz autorizēto TEST API. Sagatavošana pievieno tikai audita ierakstus. Skaitītāju rādījumi netiek saglabāti.', serverConfirm:'Izveidot TEST audita partiju? Skaitītāju rādījumi NETIKS saglabāti.', serverUnavailable:'TEST servera pārbaudei izvēlieties tikai sintētisku failu ar nosaukumu MVX-TEST-...xlsx un slēgtu periodu.', serverResult:'Servera rezultāti', serverPrepared:'Audita partija sagatavota', serverNoCandidate:'Nav kandidātu sagatavošanai.', serverError:'Servera pārbaude nav izdevusies',
     matchTitle: 'Salīdzināšana ar MVX (bez saglabāšanas)', matchPending:'MVX dati izvēlētajam periodam vēl nav gatavi',
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'MVX rādījums jau ir', matchSame:'Vienāda vērtība MVX', matchPolicy:'Atbilst, jāapstiprina importa noteikumi',
   },
@@ -36,6 +40,7 @@ const I18N = {
     empty: 'No rows to show.', truncated: 'Showing the first 60 selected rows.',
     error: 'Cannot process file', awaiting: 'Choose an .xlsx file on this device; the path is never stored.',
     noPeriod: 'Select a reporting period before choosing a file.',
+    serverTitle:'Server verification (TEST)', serverCheck:'Verify with TEST server', serverPrepare:'Prepare import batch (audit only)', serverNote:'Server verification sends selected meter data to the authenticated TEST API. Prepare creates audit entries only. Meter readings are NOT saved.', serverConfirm:'Create TEST audit batch? No meter readings will be written.', serverUnavailable:'For TEST server verification, choose a synthetic MVX-TEST-...xlsx file and a closed period.', serverResult:'Server decisions', serverPrepared:'Audit batch prepared', serverNoCandidate:'No candidates to prepare.', serverError:'Server verification failed',
     matchTitle: 'MVX meter matching (no saving)', matchPending:'MVX report for this period is not ready',
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'Already in MVX', matchSame:'Same value in MVX', matchPolicy:'Matched, import policy review needed',
   },
@@ -51,6 +56,7 @@ const I18N = {
     empty: 'Нет строк для отображения.', truncated: 'Показаны первые 60 строк выборки.',
     error: 'Не удалось обработать файл', awaiting: 'Выберите .xlsx на этом устройстве; путь не сохраняется.',
     noPeriod: 'Перед выбором файла укажите отчётный период.',
+    serverTitle:'Серверная проверка (TEST)', serverCheck:'Сверить с TEST-сервером', serverPrepare:'Подготовить партию (только аудит)', serverNote:'Серверная проверка передаёт выбранные данные счётчиков в авторизованный TEST API. Prepare создаёт только записи аудита. Показания НЕ сохраняются.', serverConfirm:'Создать партию аудита в TEST? Показания в базу записаны НЕ будут.', serverUnavailable:'Для проверки TEST-сервера выберите синтетический файл MVX-TEST-...xlsx и закрытый период.', serverResult:'Решения сервера', serverPrepared:'Партия аудита подготовлена', serverNoCandidate:'Нет кандидатов для подготовки.', serverError:'Ошибка серверной проверки',
     matchTitle: 'Сопоставление со счётчиками MVX (без записи)', matchPending:'Отчёт MVX за выбранный период ещё не готов',
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'Уже есть в MVX', matchSame:'Совпадает с MVX', matchPolicy:'Совпадает счётчик, требуется проверка условий импорта',
   },
@@ -70,11 +76,19 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
   const [preview, setPreview] = useState(null);
   const [parsedSource, setParsedSource] = useState(null);
   const [selectedName, setSelectedName] = useState('');
+  const [serverRequest,setServerRequest] = useState(null);
+  const serverGeneration=useRef(0);
+  const [serverResult,setServerResult] = useState(null);
+  const [preparedResult,setPreparedResult] = useState(null);
+  const [serverBusy,setServerBusy] = useState(false);
+  const [serverError,setServerError] = useState('');
   const [error, setError] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [onlyHold, setOnlyHold] = useState(true);
   const clear = () => {
     setPreview(null); setParsedSource(null); setError(''); setShowDetails(false); setOnlyHold(true); setSelectedName('');
+    serverGeneration.current++;
+    setServerRequest(null); setServerResult(null); setPreparedResult(null); setServerBusy(false); setServerError('');
     if (inputRef.current) inputRef.current.value = '';
   };
   const choose = async event => {
@@ -91,14 +105,46 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
       const buffer = await file.arrayBuffer();
       const sheet = await readRawExternalWaterWorksheet(buffer);
       const parsed = parseExternalWaterWorksheet(sheet);
+      // Digest source bytes without exporting a path or relying on JavaScript floating point.
+      const sha = await sha256OfXlsxBuffer(buffer);
       setPreview(buildSourceOnlyPreview(parsed, {fileName:file.name,period}));
       setParsedSource(parsed);
+      // Never send the real resident-source Excel to TEST; only explicitly named synthetic fixtures.
+      if(period?.status==='closed' && /^MVX-TEST-[^/\\]*\.xlsx$/i.test(file.name))
+        setServerRequest(buildB5E5ServerRequest(parsed,period,sha));
     } catch (err) {
       setError(displayError(err));
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = '';
     }
+  };
+  const verifyServer = async () => {
+    if(!serverRequest || serverBusy)return;
+    const generation=serverGeneration.current;
+    setServerResult(null);setPreparedResult(null);setServerError('');setServerBusy(true);
+    try{
+      // The same authenticated API client already used by Monthly Report.
+      const response=await api(SERVER_PREVIEW_PATH,{method:'POST',body:JSON.stringify(serverRequest)});
+      if(response?.error || response?.ok!==true)throw new Error('SERVER_PREVIEW_REJECTED');
+      const counts=safeServerPreviewCounts(response);
+      if(generation===serverGeneration.current)setServerResult(counts);
+    }catch{if(generation===serverGeneration.current)setServerError('SERVER_PREVIEW_UNAVAILABLE');}
+    finally{if(generation===serverGeneration.current)setServerBusy(false);}
+  };
+  const prepareAuditOnly = async () => {
+    if(!serverResult || !serverRequest || serverBusy || preparedResult)return;
+    if(!window.confirm(t.serverConfirm))return;
+    const generation=serverGeneration.current;
+    setServerError('');setServerBusy(true);
+    try{
+      // Prepare only; the Commit endpoint is deliberately never called.
+      const response=await api(SERVER_PREPARE_PATH,{method:'POST',body:JSON.stringify(serverRequest)});
+      if(response?.error || response?.ok!==true)throw new Error('SERVER_PREPARE_REJECTED');
+      const prepared=safePreparedBatch(response);
+      if(generation===serverGeneration.current)setPreparedResult(prepared);
+    }catch{if(generation===serverGeneration.current)setServerError('SERVER_PREPARE_UNAVAILABLE');}
+    finally{if(generation===serverGeneration.current)setServerBusy(false);}
   };
   const matched=useMemo(() => {
     if(!parsedSource || !period)return null;
@@ -140,6 +186,18 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
               [t.matchExists,matched.counts.exists],[t.matchSame,matched.counts.same],
               [t.matchPolicy,matched.counts.pendingPolicy]].map(([name,num])=><span key={name}>{name}: <strong>{num}</strong></span>)}
           </div>}
+      </div>
+      <div style={{marginTop:14,padding:10,border:'1px solid #cbd5e1',borderRadius:8}}>
+        <strong style={{fontSize:13}}>{t.serverTitle}</strong>
+        <p style={{fontSize:12}}>{t.serverNote}</p>
+        {!serverRequest && <p style={{fontSize:12}}>{t.serverUnavailable}</p>}
+        <button type="button" onClick={verifyServer} disabled={serverBusy || !serverRequest}
+          style={{marginRight:8,padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.serverCheck}</button>
+        <button type="button" onClick={prepareAuditOnly} disabled={serverBusy || !serverResult || !!preparedResult || serverResult.MATCHED_PENDING_POLICY===0}
+          style={{padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.serverPrepare}</button>
+        {serverResult && <div role="status" style={{marginTop:8,fontSize:12}}>{t.serverResult}: {Object.entries(serverResult).map(([k,v])=>`${k}: ${v}`).join(' · ')}</div>}
+        {preparedResult && <p role="status" style={{fontSize:12}}>{preparedResult.prepared ? `${t.serverPrepared}: ${preparedResult.candidate_count}` : t.serverNoCandidate}</p>}
+        {serverError && <p role="alert" style={{fontSize:12,color:'#b91c1c'}}>{t.serverError}: {serverError}</p>}
       </div>
       <label style={{display:'block',fontSize:13,marginTop:12}}>
         <input type="checkbox" checked={showDetails} onChange={event=>setShowDetails(event.target.checked)} /> {t.details}
