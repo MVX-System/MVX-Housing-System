@@ -147,6 +147,11 @@ const TEXT = {
       "Source note",
     sourceNotePlaceholder:
       "Example: Paper note received in mailbox",
+    negativeOverrideTitle: "Negative consumption requires administrator approval",
+    negativeOverrideReason: "Reason for negative consumption (at least 10 characters)",
+    negativeOverrideConfirm: "I verified this reading and authorize its negative contribution to the apartment total",
+    negativeOverrideRequired: "Confirm the negative consumption override for every affected meter.",
+    negativeOverrideReasonRequired: "Enter a reason (at least 10 characters) for every negative consumption.",
     cancel:
       "Cancel",
     saving:
@@ -351,6 +356,11 @@ const TEXT = {
       "Piezīme par avotu",
     sourceNotePlaceholder:
       "Piemērs: papīra piezīme saņemta pastkastē",
+    negativeOverrideTitle: "Negatīvam patēriņam nepieciešams administratora apstiprinājums",
+    negativeOverrideReason: "Negatīvā patēriņa pamatojums (vismaz 10 rakstzīmes)",
+    negativeOverrideConfirm: "Esmu pārbaudījis rādījumu un apstiprinu negatīva patēriņa iekļaušanu dzīvokļa kopējā patēriņā",
+    negativeOverrideRequired: "Apstipriniet negatīvo patēriņu katram attiecīgajam skaitītājam.",
+    negativeOverrideReasonRequired: "Norādiet negatīvā patēriņa pamatojumu (vismaz 10 rakstzīmes).",
     cancel:
       "Atcelt",
     saving:
@@ -580,6 +590,11 @@ const TEXT = {
       "Примечание об источнике",
     sourceNotePlaceholder:
       "Например: бумажная записка получена в почтовом ящике",
+    negativeOverrideTitle: "Отрицательный расход требует подтверждения администратора",
+    negativeOverrideReason: "Причина отрицательного расхода (не менее 10 символов)",
+    negativeOverrideConfirm: "Я проверил показание и подтверждаю включение отрицательного расхода в итог квартиры",
+    negativeOverrideRequired: "Подтвердите отрицательный расход для каждого соответствующего счётчика.",
+    negativeOverrideReasonRequired: "Укажите причину отрицательного расхода (не менее 10 символов).",
     cancel:
       "Отмена",
     saving:
@@ -708,6 +723,9 @@ export default function AdminMonthlyReportPage() {
     receiveReadingSource,
     setReceiveReadingSource
   ] = useState("paper_note");
+
+  const [receiveNegativeConfirmations, setReceiveNegativeConfirmations] = useState({});
+  const [receiveNegativeReasons, setReceiveNegativeReasons] = useState({});
 
   const [
     receiveReadingNote,
@@ -1220,10 +1238,9 @@ export default function AdminMonthlyReportPage() {
               );
 
             if (
-              !Number.isFinite(
-                value
-              ) ||
-              value < 0
+              row.consumption === null ||
+              row.consumption === undefined ||
+              !Number.isFinite(value)
             ) {
               return total;
             }
@@ -1953,6 +1970,8 @@ export default function AdminMonthlyReportPage() {
       setReceiveReadingValues(
         initialValues
       );
+      setReceiveNegativeConfirmations({});
+      setReceiveNegativeReasons({});
 
       setReceiveReadingSource(
         "paper_note"
@@ -1989,6 +2008,8 @@ export default function AdminMonthlyReportPage() {
       setReceiveReadingValues(
         {}
       );
+      setReceiveNegativeConfirmations({});
+      setReceiveNegativeReasons({});
 
       setReceiveReadingNote(
         ""
@@ -2021,8 +2042,23 @@ export default function AdminMonthlyReportPage() {
             [meterId]: value,
           })
         );
+        // A changed value must be separately re-confirmed.
+        setReceiveNegativeConfirmations((current) => ({
+          ...current, [meterId]: false
+        }));
       }
     };
+
+  const getPendingNegativeConsumption = (row) => {
+    const raw = String(receiveReadingValues[row.meter_id] ?? "").trim();
+    if (!raw || row.previous_reading === null ||
+        row.previous_reading === undefined) return null;
+    const numeric = Number(raw.replace(",", "."));
+    if (!Number.isFinite(numeric)) return null;
+    const milli = Math.round(numeric * 1000);
+    const delta = milli - Number(row.previous_reading);
+    return delta < 0 ? delta : null;
+  };
 
   const saveReceivedReadings =
     async (
@@ -2032,6 +2068,8 @@ export default function AdminMonthlyReportPage() {
       const rowsToSubmit =
         apartmentRows.filter(
           (row) =>
+            (row.current_reading === null ||
+              row.current_reading === undefined) &&
             String(
               receiveReadingValues[
                 row.meter_id
@@ -2089,6 +2127,20 @@ export default function AdminMonthlyReportPage() {
         return;
       }
 
+      const negativeRows = rowsToSubmit.filter(
+        (row) => getPendingNegativeConsumption(row) !== null
+      );
+      if (negativeRows.some((row) =>
+          receiveNegativeConfirmations[row.meter_id] !== true)) {
+        alert(text.negativeOverrideRequired);
+        return;
+      }
+      if (negativeRows.some((row) =>
+          String(receiveNegativeReasons[row.meter_id] || "").trim().length < 10)) {
+        alert(text.negativeOverrideReasonRequired);
+        return;
+      }
+
       setReceiveReadingsSubmitting(
         true
       );
@@ -2120,6 +2172,13 @@ export default function AdminMonthlyReportPage() {
                   receiveReadingDate,
                 confirmClosedPeriod:
                   confirmClosedPeriodEntry,
+                confirmNegativeConsumption:
+                  getPendingNegativeConsumption(row) !== null,
+                negativeConsumptionReason:
+                  receiveNegativeReasons[row.meter_id] || "",
+                expectedPreviousReading:
+                  getPendingNegativeConsumption(row) !== null
+                    ? Number(row.previous_reading) : null,
               }
             );
 
@@ -2152,6 +2211,8 @@ export default function AdminMonthlyReportPage() {
           setReceiveReadingValues(
             {}
           );
+          setReceiveNegativeConfirmations({});
+          setReceiveNegativeReasons({});
 
           setReceiveReadingNote(
             ""
@@ -2702,7 +2763,8 @@ export default function AdminMonthlyReportPage() {
                       reportRows.filter(
                         (row) =>
                           row.apartment_id === apartmentId &&
-                          isMissingReadingStatus(row.status)
+                          (row.current_reading === null ||
+                            row.current_reading === undefined)
                       );
 
                     return (
@@ -3216,6 +3278,40 @@ export default function AdminMonthlyReportPage() {
                                             fontSize: 14,
                                           }}
                                         />
+
+                                        {getPendingNegativeConsumption(row) !== null && (
+                                          <div style={{
+                                            marginTop: 8, padding: 10,
+                                            border: "1px solid #ef4444", borderRadius: 8,
+                                            background: "#fef2f2", color: "#991b1b",
+                                            display: "grid", gap: 8,
+                                          }}>
+                                            <strong>{text.negativeOverrideTitle}</strong>
+                                            <strong>{formatConsumption(getPendingNegativeConsumption(row))}</strong>
+                                            <span>{text.negativeOverrideReason}</span>
+                                            <textarea
+                                              aria-label={text.negativeOverrideReason}
+                                              rows={2}
+                                              value={receiveNegativeReasons[row.meter_id] || ""}
+                                              disabled={receiveReadingsSubmitting}
+                                              onChange={(event) => setReceiveNegativeReasons(
+                                                (current) => ({ ...current, [row.meter_id]: event.target.value })
+                                              )}
+                                              style={{ width: "100%", boxSizing: "border-box" }}
+                                            />
+                                            <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                                              <input type="checkbox"
+                                                aria-label={text.negativeOverrideConfirm}
+                                                checked={receiveNegativeConfirmations[row.meter_id] === true}
+                                                disabled={receiveReadingsSubmitting}
+                                                onChange={(event) => setReceiveNegativeConfirmations(
+                                                  (current) => ({ ...current, [row.meter_id]: event.target.checked })
+                                                )}
+                                              />
+                                              <span>{text.negativeOverrideConfirm}</span>
+                                            </div>
+                                          </div>
+                                        )}
 
                                       </label>
 
@@ -3913,10 +4009,9 @@ function ApartmentMeterGroup({
               );
 
             if (
-              !Number.isFinite(
-                value
-              ) ||
-              value < 0
+              row.consumption === null ||
+              row.consumption === undefined ||
+              !Number.isFinite(value)
             ) {
               return total;
             }

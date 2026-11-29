@@ -15580,6 +15580,36 @@ Router.register("POST", "/api/submit-water-readings-batch", async (ctx) => {
   }
 });
 
+// PR-10K.NEG R2 — compare against the last prior reporting period, not
+// against the current month's entry. Legacy unassigned readings use their date.
+async function getPreviousWaterMeterReadingForMonth(db, meterId, year, month) {
+  const start = `${year}-${String(month).padStart(2, "0")}-01`;
+  return db.prepare(`
+    SELECT prior.id, prior.reading_value
+    FROM water_meter_readings prior
+    LEFT JOIN water_reporting_periods p
+      ON p.id = prior.reporting_period_id
+    WHERE prior.meter_id = ?
+      AND prior.status = 'active'
+      AND (
+        (p.id IS NOT NULL AND (
+          p.period_year < ? OR (p.period_year = ? AND p.period_month < ?)
+        )) OR (
+          prior.reporting_period_id IS NULL
+          AND date(prior.reading_date) <= date(?)
+        )
+      )
+    ORDER BY
+      COALESCE(p.period_year,
+        CAST(substr(prior.reading_date, 1, 4) AS INTEGER)) DESC,
+      COALESCE(p.period_month,
+        CAST(substr(prior.reading_date, 6, 2) AS INTEGER)) DESC,
+      prior.submitted_at DESC,
+      prior.id DESC
+    LIMIT 1
+  `).bind(meterId, year, year, month, start).first();
+}
+
 // =========================
 // SUBMIT WATER READING
 // =========================
@@ -15713,6 +15743,15 @@ Router.register("POST", "/api/submit-water-reading", async (ctx) => {
       error:
         "reading_already_submitted_for_period"
     };
+  }
+
+  // The resident may never bypass the negative-consumption guard through API.
+  const previousReading = await getPreviousWaterMeterReadingForMonth(
+    ctx.env.DB, meterId,
+    Number(reportingPeriod.period_year), Number(reportingPeriod.period_month)
+  );
+  if (previousReading && readingValue < Number(previousReading.reading_value)) {
+    return { error: "reading_below_previous" };
   }
 
   const dateParts = Object.fromEntries(
@@ -15890,6 +15929,8 @@ Router.register("POST", "/api/correct-water-reading", async (ctx) => {
     await ctx.env.DB.prepare(`
       SELECT
         id,
+        period_year,
+        period_month,
         status,
         collection_opens_at,
         collection_closes_at
@@ -15962,6 +16003,15 @@ Router.register("POST", "/api/correct-water-reading", async (ctx) => {
     return {
       error: "reading_value_unchanged"
     };
+  }
+
+  const previousReading = await getPreviousWaterMeterReadingForMonth(
+    ctx.env.DB, reading.meter_id,
+    Number(reportingPeriod.period_year), Number(reportingPeriod.period_month)
+  );
+  if (previousReading &&
+      newReadingValue < Number(previousReading.reading_value)) {
+    return { error: "reading_below_previous" };
   }
 
   const insertResult =
@@ -24428,6 +24478,11 @@ Router.register(
       body.confirm_closed_period ===
         true;
 
+    const confirmNegativeConsumption =
+      body.confirm_negative_consumption === true;
+    const negativeConsumptionReason =
+      String(body.negative_consumption_reason || "").trim();
+
     const allowedSources = [
       "paper_note",
       "email",
@@ -24633,6 +24688,33 @@ Router.register(
       };
     }
 
+    const previousReading = await getPreviousWaterMeterReadingForMonth(
+      ctx.env.DB, meterId,
+      Number(selectedPeriod.period_year), Number(selectedPeriod.period_month)
+    );
+    const previousValue = previousReading
+      ? Number(previousReading.reading_value) : null;
+    const negativeConsumption = previousValue !== null &&
+      readingValue < previousValue;
+    if (negativeConsumption) {
+      // The submitted prior value must still match the database value.
+      if (!Number.isSafeInteger(body.expected_previous_reading) ||
+          body.expected_previous_reading !== previousValue) {
+        return { error: "negative_consumption_previous_changed" };
+      }
+      if (!confirmNegativeConsumption) {
+        return { error: "negative_consumption_confirmation_required" };
+      }
+      if (negativeConsumptionReason.length < 10) {
+        return { error: "negative_consumption_reason_required" };
+      }
+    } else if (confirmNegativeConsumption) {
+      return { error: "negative_consumption_not_applicable" };
+    }
+    const auditSourceNote = negativeConsumption
+      ? `${sourceNote} | Negative consumption override: ${negativeConsumptionReason}`
+      : sourceNote;
+
     const result =
       await ctx.env.DB.prepare(`
         INSERT INTO water_meter_readings (
@@ -24666,7 +24748,7 @@ Router.register(
           selectedPeriod.id,
           nowIso,
           submissionSource,
-          sourceNote
+          auditSourceNote
         )
         .run();
 
@@ -24700,6 +24782,13 @@ Router.register(
           late_entry:
             selectedPeriod.status ===
               "closed",
+          negative_consumption_override: negativeConsumption,
+          previous_reading_milli: previousValue,
+          new_reading_milli: readingValue,
+          consumption_milli: previousValue === null
+            ? null : readingValue - previousValue,
+          negative_consumption_reason: negativeConsumption
+            ? negativeConsumptionReason : null,
         },
       }
     );
@@ -24715,6 +24804,9 @@ Router.register(
       late_entry:
         selectedPeriod.status ===
         "closed",
+      negative_consumption_override: negativeConsumption,
+      consumption_milli: previousValue === null
+        ? null : readingValue - previousValue,
     };
   }
 );
@@ -25383,7 +25475,7 @@ Router.register(
               row.type === type &&
               typeof row.consumption ===
                 "number" &&
-              row.consumption >= 0
+              Number.isFinite(row.consumption)
           )
           .reduce(
             (

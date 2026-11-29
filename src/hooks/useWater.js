@@ -788,6 +788,8 @@ export default function useWater() {
           "Water reading collection is currently closed.",
         reading_already_submitted_for_period:
           "A reading has already been submitted for this reporting period.",
+        reading_below_previous:
+          "The reading is lower than the previous one. Contact the administrator.",
         meter_not_allowed:
           "You cannot submit a reading for this meter.",
       };
@@ -904,6 +906,9 @@ export default function useWater() {
         reportingPeriodId = null,
         readingDate = "",
         confirmClosedPeriod = false,
+        confirmNegativeConsumption = false,
+        negativeConsumptionReason = "",
+        expectedPreviousReading = null,
       } = options;
 
       if (
@@ -950,6 +955,9 @@ export default function useWater() {
                 readingDate,
               confirm_closed_period:
                 confirmClosedPeriod,
+              confirm_negative_consumption: confirmNegativeConsumption,
+              negative_consumption_reason: negativeConsumptionReason,
+              expected_previous_reading: expectedPreviousReading,
             }),
           }
         );
@@ -1016,6 +1024,14 @@ export default function useWater() {
             "Confirm the late entry for the closed reporting period.",
           reading_already_submitted_for_period:
             "A reading has already been submitted for this meter and reporting period.",
+          negative_consumption_confirmation_required:
+            "Confirm the negative consumption override.",
+          negative_consumption_reason_required:
+            "Explain the negative consumption override (at least 10 characters).",
+          negative_consumption_previous_changed:
+            "The previous reading changed. Reload the monthly report before saving.",
+          negative_consumption_not_applicable:
+            "Negative override is not applicable to this reading.",
         };
 
         alert(
