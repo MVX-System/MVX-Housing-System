@@ -1,3 +1,4 @@
+import { registerExternalWaterImportRoutes } from './src/utils/externalWaterImportServer.mjs';
 export default {
   async fetch(request, env, ctx) {
     return await App.handle(request, env);
@@ -31980,6 +31981,8 @@ Router.register(
 );
 
 // =========================
+// PR-10K.8B5C: TEST-only external source server preview; commit always disabled.
+registerExternalWaterImportRoutes({ Router, Auth });
 // ADMIN WATER MONTHLY REPORT
 // =========================
 Router.register(
