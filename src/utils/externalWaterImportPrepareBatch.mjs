@@ -2,6 +2,7 @@
  * All `period`, `meters`, `readings`, `actorId` MUST come from authenticated TEST D1.
  * `input` is a request object validated using B5C's strict parser.
  * This module is incapable of inserting water_meter_readings and does not select reading_date.
+ * B5E.10: PREPARE v2 captures trusted previous reading ID+millis per approvable item.
  */
 import { classifyServerPreview, parsePreviewRequest, parseMilli } from './externalWaterImportServer.mjs';
 
@@ -30,6 +31,20 @@ function exactServerMeter(source, meters) {
     reject('PENDING_METER_CHANGED');
   return Number(meter.meter_id);
 }
+/** Snapshot only a uniquely active previous-month reading from trusted D1 arrays.
+ * Never derive previous reading IDs or values from browser source rows.
+ */
+function trustedPreviousSnapshot({meterId,period,readings}) {
+  const y=Number(period.period_year),m=Number(period.period_month);
+  const prev=m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,'0')}`;
+  const prior=readings.filter(r=>Number(r.meter_id)===meterId && r.status==='active' &&
+    String(r.reading_date??'').slice(0,7)===prev);
+  if (prior.length!==1) reject('PREVIOUS_READING_NOT_UNIQUE');
+  const item=prior[0],id=Number(item.id),milli=Number(item.reading_value);
+  if (!validId(id)||!Number.isSafeInteger(milli)||milli<0)
+    reject('TRUSTED_PREVIOUS_SNAPSHOT_UNAVAILABLE');
+  return Object.freeze({previous_reading_id:id,previous_reading_milli:milli});
+}
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2,'0')).join('');
 async function canonicalSha256(object) {
   if (!globalThis.crypto?.subtle?.digest) reject('CRYPTO_NOT_AVAILABLE');
@@ -53,6 +68,7 @@ export async function buildServerPreparePlan({input:requestBody, period, meters,
     if (!REASON.test(out.reason) || !['SKIP_BLANK','HOLD_SOURCE','HOLD_MVX',
       'KEEP_MVX','SAME_VALUE','MATCHED_PENDING_POLICY'].includes(out.status)) reject('INVALID_CLASSIFICATION');
     let meterId = null, readingMilli = null;
+    let previousId=null, previousMilli=null;
     if (out.status === 'MATCHED_PENDING_POLICY') {
       meterId = exactServerMeter(row, meters);
       if (seenMeterIds.has(meterId)) reject('DUPLICATE_APPROVABLE_METER');
@@ -60,16 +76,21 @@ export async function buildServerPreparePlan({input:requestBody, period, meters,
       const p = parseMilli(row.reading_value);
       if (!p.ok || !Number.isSafeInteger(p.milli) || p.milli < 0) reject('UNSAFE_VALUE');
       readingMilli = p.milli;
+      const snapshot=trustedPreviousSnapshot({meterId,period,readings});
+      if (readingMilli < snapshot.previous_reading_milli) reject('NEGATIVE_CONSUMPTION');
+      previousId=snapshot.previous_reading_id;
+      previousMilli=snapshot.previous_reading_milli;
     }
     return Object.freeze({source_ordinal:sourceOrdinal, meter_id:meterId,
-      reading_milli:readingMilli,state:out.status,reason_code:out.reason});
+      reading_milli:readingMilli,state:out.status,reason_code:out.reason,
+      previous_reading_id:previousId,previous_reading_milli:previousMilli});
   });
   const counts = evaluated.counts;
   const pendingCount = counts.MATCHED_PENDING_POLICY;
   if (!Number.isSafeInteger(pendingCount) || pendingCount !== seenMeterIds.size) reject('INCONSISTENT_PENDING_COUNT');
   // No batch is persisted when nothing is eligible for a later manual approval.
   if (pendingCount === 0) return Object.freeze({kind:'NO_APPROVABLE_ITEMS',counts,writeAuthorized:false,statements:[]});
-  const canonical = {v:1,period_id:Number(period.id),source_sha256:input.source_sha256,items};
+  const canonical = {v:2,period_id:Number(period.id),source_sha256:input.source_sha256,items};
   const previewSha256 = await canonicalSha256(canonical);
   if (!HASH.test(previewSha256)) reject('INVALID_CANONICAL_DIGEST');
   const statements = [];
@@ -79,9 +100,10 @@ export async function buildServerPreparePlan({input:requestBody, period, meters,
     VALUES (?,?,?,?,?,'prepared',?)`,
     batchId.toLowerCase(),Number(period.id),actorId,input.source_sha256,previewSha256,items.length);
   for (const item of items) add(`INSERT INTO water_external_import_items
-    (batch_id,source_ordinal,meter_id,reading_milli,state,reason_code)
-    VALUES (?,?,?,?,?,?)`,
-    batchId.toLowerCase(),item.source_ordinal,item.meter_id,item.reading_milli,item.state,item.reason_code);
+    (batch_id,source_ordinal,meter_id,reading_milli,state,reason_code,previous_reading_id,previous_reading_milli)
+    VALUES (?,?,?,?,?,?,?,?)`,
+    batchId.toLowerCase(),item.source_ordinal,item.meter_id,item.reading_milli,item.state,item.reason_code,
+    item.previous_reading_id,item.previous_reading_milli);
   add(`INSERT INTO water_external_import_events
     (batch_id,actor_user_id,event_kind,count_affected,reason_code)
     VALUES (?,?,'PREPARED',?,NULL)`,batchId.toLowerCase(),actorId,pendingCount);

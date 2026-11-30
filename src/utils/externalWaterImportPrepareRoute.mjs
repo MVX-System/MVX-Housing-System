@@ -1,5 +1,6 @@
 /** PR-10K.8B5E.3: TEST-only prepare route candidate.
  * Saves audit-only prepared batches, NEVER water_meter_readings.
+ * B5E.10: fetches reading IDs required for trusted prior-month snapshot.
  * This file is for isolated staging and is not deployed by the included runner.
  */
 import { B5C_TEST_API_HOST, parsePreviewRequest } from './externalWaterImportServer.mjs';
@@ -41,7 +42,7 @@ export async function handleExternalPrepare(ctx,Auth){
     const pm=Number(period.period_month)===1?12:Number(period.period_month)-1;
     const prev=`${py}-${String(pm).padStart(2,'0')}`;
     const metersResult=await db.prepare('SELECT wm.id AS meter_id, a.number AS apartment_number, wm.serial_number, wm.source_slot, wm.type, wm.active FROM water_meters wm JOIN apartments a ON a.id=wm.apartment_id').all();
-    const readingsResult=await db.prepare('SELECT meter_id, reading_value, reading_date, reporting_period_id, status FROM water_meter_readings WHERE reporting_period_id=? OR substr(reading_date,1,7) IN (?,?)').bind(period.id,ym,prev).all();
+    const readingsResult=await db.prepare('SELECT id, meter_id, reading_value, reading_date, reporting_period_id, status FROM water_meter_readings WHERE reporting_period_id=? OR substr(reading_date,1,7) IN (?,?)').bind(period.id,ym,prev).all();
     const batchId=crypto.randomUUID();
     const plan=await buildServerPreparePlan({input,period,meters:metersResult.results||[],readings:readingsResult.results||[],actorId,batchId});
     if(plan.kind==='NO_APPROVABLE_ITEMS')return {ok:true,prepared:false,writeAuthorized:false,commitAvailable:false,counts:plan.counts,candidate_count:0};
