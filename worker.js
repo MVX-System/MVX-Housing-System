@@ -1,3 +1,4 @@
+import {registerExternalWaterImportAdminReviewRoute} from './src/utils/externalWaterImportAdminReviewRoute.mjs';
 import { registerExternalWaterImportPrepareRoute } from './src/utils/externalWaterImportPrepareRoute.mjs';
 import { registerExternalWaterImportRoutes } from './src/utils/externalWaterImportServer.mjs';
 export default {
@@ -31984,6 +31985,7 @@ Router.register(
 // =========================
 // PR-10K.8B5C: TEST-only external source server preview; commit always disabled.
 registerExternalWaterImportRoutes({ Router, Auth });
+  registerExternalWaterImportAdminReviewRoute({ Router, Auth });
 // PR-10K.8B5E.4 TEST: Prepare writes audit only; Commit remains disabled.
 registerExternalWaterImportPrepareRoute({ Router, Auth });
 // ADMIN WATER MONTHLY REPORT
