@@ -31,10 +31,10 @@ export function safeAdministratorReviewResponse(response,expected){
        c.reading_m3!==m3(c.reading_milli)||c.previous_m3!==m3(c.previous_reading_milli)||
        c.consumption_m3!==m3(c.consumption_milli))throw new Error('INVALID_ADMIN_REVIEW');
     seen.add(c.source_ordinal);
-    return {source_ordinal:c.source_ordinal,apartment_number:c.apartment_number,
+    return {source_ordinal:c.source_ordinal,consumption_milli:c.consumption_milli,apartment_number:c.apartment_number,
       serial_number:c.serial_number,source_slot:c.source_slot,
       reading_m3:c.reading_m3,previous_m3:c.previous_m3,consumption_m3:c.consumption_m3};
   });
-  return {batch_id:r.batch_id,reading_date:r.reading_date,hold_count:r.hold_count,
+  return {batch_id:r.batch_id,preview_sha256:r.preview_sha256,period_id:r.period_id,reading_date:r.reading_date,hold_count:r.hold_count,
     candidate_count:candidates.length,candidates,writeEnabled:false,commitEnabled:false};
 }
