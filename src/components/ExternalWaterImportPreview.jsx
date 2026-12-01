@@ -175,7 +175,8 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
   const commitTwoSyntheticTestReadings = async () => {
     if(serverBusy || pilotCommitResult || !serverRequest || !adminReview ||
        !selectionDraft || selectionDraft.selected_count!==2 ||
-       selectedOrdinals.length!==2 || serverRequest.period_id!==7 ||
+       selectedOrdinals.length!==2 ||
+       serverRequest.period_id!==adminReview.period_id ||
        adminReview.reading_date!=='2026-10-31' ||
        window.location.hostname!=='mvx-housing-system-test.pages.dev') return;
     if(window.prompt(`${t.pilotHint}\n2 / 2 · ${adminReview.reading_date} · ${selectionDraft.total_consumption_m3} m³`) !== 'COMMIT TEST 2') return;
@@ -263,7 +264,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
               onClick={()=>setSelectionDraft(summarizeUnsubmittedSelection(adminReview,selectedOrdinals))}
               style={{marginTop:10,padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.reviewCheckSelection}</button>
             {selectionDraft && <p role="status" style={{fontSize:12}}>{t.reviewDraftSummary}: <strong>{selectionDraft.selected_count} / {selectionDraft.candidate_count}</strong> · {t.reviewTotalUse}: <strong>{selectionDraft.total_consumption_m3} m³</strong> · {t.reviewDate}: <strong>{selectionDraft.reading_date}</strong></p>}
-            {serverRequest?.period_id===7 && adminReview.reading_date==='2026-10-31' &&
+            {serverRequest?.period_id===adminReview.period_id && adminReview.reading_date==='2026-10-31' &&
               <div style={{marginTop:10,padding:9,border:'1px solid #d1d5db',borderRadius:8}}>
                 <p style={{fontSize:12}}>{t.pilotHint}</p>
                 <button type="button" onClick={commitTwoSyntheticTestReadings}
@@ -271,7 +272,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
                   style={{padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.pilotCommit}</button>
                 {pilotCommitResult && <p role="status" style={{fontSize:12,fontWeight:650}}>{t.pilotDone}: {pilotCommitResult.inserted_count} · {pilotCommitResult.reading_date}</p>}
               </div>}
-            {!pilotCommitResult && (serverRequest?.period_id!==7 || adminReview.reading_date!=='2026-10-31') && <p style={{fontSize:12,fontWeight:650}}>{t.reviewNoCommit}</p>}
+            {!pilotCommitResult && (serverRequest?.period_id!==adminReview.period_id || adminReview.reading_date!=='2026-10-31') && <p style={{fontSize:12,fontWeight:650}}>{t.reviewNoCommit}</p>}
           </div>}
         </div>}
         {serverError && <p role="alert" style={{fontSize:12,color:'#b91c1c'}}>{t.serverError}: {serverError}</p>}

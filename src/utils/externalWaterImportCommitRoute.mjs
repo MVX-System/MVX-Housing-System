@@ -117,28 +117,51 @@ export async function buildGuardedCommitFromD1({db,request,actorId,nowIso}){
   const plan=await buildMonthEndOnlyOfflineCommitPlan(context);
   const selected_ordinals=[...req.approved_ordinals].sort((a,b)=>a-b);
   const prepared={...plan,selected_ordinals};
-  return {plan:prepared,statements:guardedCommitStatements({plan:prepared,batch,items:its.results,period,actorId})};
+  return {plan:prepared,period,statements:guardedCommitStatements({plan:prepared,batch,items:its.results,period,actorId})};
 }
-/** TEST pilot: two readings, October 2026, database baseline 35 -> 37.
- * This is a one-shot release guard; revalidation occurs inside the same D1.batch
- * as the inserts and audit events. A changed TEST baseline fails closed.
+/** PR-10K.8B5E.13E.18 — October 2026 TEST pilot, no environment-specific period ID.
+ * TEST D1 is authoritative. The approved one-shot checkpoint is 35 total / 0
+ * October readings; a changed checkpoint MUST fail closed, never auto-rebase.
+ * The count and month guards run INSIDE the same atomic D1.batch as all writes.
  */
 export const TEST_TWO_READING_PILOT = Object.freeze({
-  period_id:7,reading_date:'2026-10-31',selected_count:2,baseline_readings:35
+  period_year:2026,period_month:10,reading_date:'2026-10-31',
+  selected_count:2,approved_total_readings:35,approved_october_readings:0
 });
 function countGate(n){
-  return {sql:"SELECT CASE WHEN ((SELECT COUNT(*) FROM water_meter_readings)=?) THEN 1 ELSE json_extract('MVX_TEST_PILOT_COUNT_GUARD_FAILED', '$') END AS gate",params:[n]};
+  return guard('SELECT COUNT(*)=? FROM water_meter_readings',n);
 }
-export function guardedTestPilotBatch({request,plan,statements}){
+function octoberGate(periodId,count){
+  return guard(`SELECT COUNT(*)=? FROM water_meter_readings
+    WHERE reporting_period_id=? OR substr(reading_date,1,7)='2026-10'`,count,periodId);
+}
+export function guardedTestPilotBatch({request,plan,period,statements,dbSnapshot}){
   const expected=TEST_TWO_READING_PILOT;
-  if(!request||request.source?.period_id!==expected.period_id||
-    !Array.isArray(request.approved_ordinals)||request.approved_ordinals.length!==2||
-    !plan||plan.period_id!==expected.period_id||
+  const id=Number(period?.id);
+  if(!positive(id)||!period||period.status!=='closed'||
+    Number(period.period_year)!==expected.period_year||
+    Number(period.period_month)!==expected.period_month||
+    !request||Number(request.source?.period_id)!==id||
+    !Array.isArray(request.approved_ordinals)||request.approved_ordinals.length!==expected.selected_count||
+    !plan||Number(plan.period_id)!==id||
     plan.reading_date!==expected.reading_date||
     plan.selected_count!==expected.selected_count||
-    !Array.isArray(statements)||!statements.length) fail('TEST_PILOT_SCOPE_MISMATCH');
-  return [countGate(expected.baseline_readings),...statements,
-    countGate(expected.baseline_readings+expected.selected_count)];
+    !Array.isArray(statements)||!statements.length||
+    !Number.isSafeInteger(dbSnapshot?.total_readings)||
+    !Number.isSafeInteger(dbSnapshot?.october_readings)||
+    dbSnapshot.total_readings!==expected.approved_total_readings||
+    dbSnapshot.october_readings!==expected.approved_october_readings)
+    fail('TEST_PILOT_SCOPE_OR_BASELINE_CHANGED');
+  return [
+    guard(`SELECT COUNT(*)=1 FROM water_reporting_periods
+      WHERE id=? AND period_year=? AND period_month=? AND status='closed'`,
+      id,expected.period_year,expected.period_month),
+    countGate(dbSnapshot.total_readings),
+    octoberGate(id,0),
+    ...statements,
+    countGate(dbSnapshot.total_readings+expected.selected_count),
+    octoberGate(id,expected.selected_count)
+  ];
 }
 /** Registered by the existing Worker route, but disabled unless TEST env opts in. */
 export async function handleExternalWaterImportCommit(ctx,Auth){
@@ -155,9 +178,14 @@ export async function handleExternalWaterImportCommit(ctx,Auth){
   try{input=validRequest(await readJson(ctx.request));}
   catch{return {ok:false,error:'invalid_request',writeAuthorized:false};}
   try{
-    const {plan,statements}=await buildGuardedCommitFromD1({db,request:input,actorId,nowIso:new Date().toISOString()});
-    // Additional TEST-only pilot scope and 35 -> 37 atomic count assertions.
-    const guarded=guardedTestPilotBatch({request:input,plan,statements});
+    const {plan,period,statements}=await buildGuardedCommitFromD1({db,request:input,actorId,nowIso:new Date().toISOString()});
+    // Fresh D1 checkpoint (never browser values); checked again atomically in D1.batch.
+    const snapshot=await db.prepare(`SELECT COUNT(*) AS total_readings,
+      (SELECT COUNT(*) FROM water_meter_readings WHERE reporting_period_id=?
+       OR substr(reading_date,1,7)='2026-10') AS october_readings
+      FROM water_meter_readings`).bind(period.id).first();
+    const dbSnapshot={total_readings:snapshot?.total_readings,october_readings:snapshot?.october_readings};
+    const guarded=guardedTestPilotBatch({request:input,plan,period,statements,dbSnapshot});
     // Cloudflare D1.batch executes in one transaction. A guard SQL error cancels all writes.
     const result=await db.batch(guarded.map(s=>db.prepare(s.sql).bind(...s.params)));
     if(!Array.isArray(result)||result.length!==guarded.length||result.some(r=>r?.success===false))
