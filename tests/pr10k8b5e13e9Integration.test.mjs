@@ -8,11 +8,11 @@ import {registerExternalWaterImportCommitRoute,handleExternalWaterImportCommit}
 
 const worker=readFileSync(new URL('../worker.js',import.meta.url),'utf8');
 
-test('hard-disabled in source regardless of runtime environment or request body',async()=>{
- assert.equal(EXTERNAL_COMMIT_ROUTE_APPROVED,false);
+test('TEST source route is wired but runtime Commit remains disabled',async()=>{
+ assert.equal(EXTERNAL_COMMIT_ROUTE_APPROVED,true);
  let accesses=0;
  const fake={request:new Request('https://mvx-housing-api-test.mvx-system.workers.dev/api/admin/external-water-import/commit',
-   {method:'POST',body:'{}'}),env:{EXTERNAL_WATER_IMPORT_COMMIT_ENABLED:'true',DB:{prepare(){accesses++;throw Error('D1 called');},batch(){accesses++;throw Error('D1 called');}}}};
+   {method:'POST',body:'{}'}),env:{EXTERNAL_WATER_IMPORT_COMMIT_ENABLED:'false',DB:{prepare(){accesses++;throw Error('D1 called');},batch(){accesses++;throw Error('D1 called');}}}};
  const auth={requireAdmin(){accesses++;throw Error('auth called');}};
  const r=await handleExternalCommit(fake,auth);
  assert.equal(r.error,'external_import_commit_not_enabled');
@@ -29,7 +29,7 @@ test('only one actual Worker registration of /commit',()=>{
  assert.equal(typeof registerExternalWaterImportCommitRoute,'function');
  assert.equal(typeof handleExternalWaterImportCommit,'function');
 });
-test('TEST commit gate cannot be turned on by env config',async()=>{
+test('PROD remains denied even with TEST runtime flag true',async()=>{
  const fake={request:new Request('https://mvx-housing-api.mvx-system.workers.dev/api/admin/external-water-import/commit',
    {method:'POST',body:'{}'}),env:{EXTERNAL_WATER_IMPORT_COMMIT_ENABLED:'true'}};
  assert.equal((await handleExternalCommit(fake,{requireAdmin(){throw Error('must not call')}})).writeAuthorized,false);

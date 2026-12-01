@@ -173,11 +173,12 @@ export async function handleExternalPreview(ctx,Auth){
     return {ok:true,...data};
   }catch{return {ok:false,error:'authority_unavailable'};}
 }
-/** PR-10K.8B5E.13E.9: one registered /commit route, server implementation wired.
- * The in-source release gate cannot be flipped by Cloudflare configuration.
- * A separately reviewed TEST release must explicitly change this constant to true.
+/** PR-10K.8B5E.13E.13 — TEST pilot route wiring only.
+ * Live authority STILL requires EXTERNAL_WATER_IMPORT_COMMIT_ENABLED='true'
+ * on exact TEST Worker; env.test has no such opt-in. No write permission in this release.
+ * A second hard cap in the handler accepts only the 2-row October synthetic pilot.
  */
-export const EXTERNAL_COMMIT_ROUTE_APPROVED = false;
+export const EXTERNAL_COMMIT_ROUTE_APPROVED = true;
 export async function handleExternalCommit(ctx,Auth){
   // First gate: absolutely no authentication or D1 access while release is disabled.
   if (EXTERNAL_COMMIT_ROUTE_APPROVED !== true)

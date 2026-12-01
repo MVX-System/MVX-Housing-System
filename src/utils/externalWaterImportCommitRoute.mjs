@@ -119,7 +119,28 @@ export async function buildGuardedCommitFromD1({db,request,actorId,nowIso}){
   const prepared={...plan,selected_ordinals};
   return {plan:prepared,statements:guardedCommitStatements({plan:prepared,batch,items:its.results,period,actorId})};
 }
-/** NOT registered in Worker. Runtime flag additionally fails closed. */
+/** TEST pilot: two readings, October 2026, database baseline 35 -> 37.
+ * This is a one-shot release guard; revalidation occurs inside the same D1.batch
+ * as the inserts and audit events. A changed TEST baseline fails closed.
+ */
+export const TEST_TWO_READING_PILOT = Object.freeze({
+  period_id:7,reading_date:'2026-10-31',selected_count:2,baseline_readings:35
+});
+function countGate(n){
+  return {sql:"SELECT CASE WHEN ((SELECT COUNT(*) FROM water_meter_readings)=?) THEN 1 ELSE json_extract('MVX_TEST_PILOT_COUNT_GUARD_FAILED', '$') END AS gate",params:[n]};
+}
+export function guardedTestPilotBatch({request,plan,statements}){
+  const expected=TEST_TWO_READING_PILOT;
+  if(!request||request.source?.period_id!==expected.period_id||
+    !Array.isArray(request.approved_ordinals)||request.approved_ordinals.length!==2||
+    !plan||plan.period_id!==expected.period_id||
+    plan.reading_date!==expected.reading_date||
+    plan.selected_count!==expected.selected_count||
+    !Array.isArray(statements)||!statements.length) fail('TEST_PILOT_SCOPE_MISMATCH');
+  return [countGate(expected.baseline_readings),...statements,
+    countGate(expected.baseline_readings+expected.selected_count)];
+}
+/** Registered by the existing Worker route, but disabled unless TEST env opts in. */
 export async function handleExternalWaterImportCommit(ctx,Auth){
   if(!isTest(ctx))return {ok:false,error:'test_api_only',writeAuthorized:false};
   if(ctx.env?.EXTERNAL_WATER_IMPORT_COMMIT_ENABLED!=='true')
@@ -135,9 +156,11 @@ export async function handleExternalWaterImportCommit(ctx,Auth){
   catch{return {ok:false,error:'invalid_request',writeAuthorized:false};}
   try{
     const {plan,statements}=await buildGuardedCommitFromD1({db,request:input,actorId,nowIso:new Date().toISOString()});
+    // Additional TEST-only pilot scope and 35 -> 37 atomic count assertions.
+    const guarded=guardedTestPilotBatch({request:input,plan,statements});
     // Cloudflare D1.batch executes in one transaction. A guard SQL error cancels all writes.
-    const result=await db.batch(statements.map(s=>db.prepare(s.sql).bind(...s.params)));
-    if(!Array.isArray(result)||result.length!==statements.length||result.some(r=>r?.success===false))
+    const result=await db.batch(guarded.map(s=>db.prepare(s.sql).bind(...s.params)));
+    if(!Array.isArray(result)||result.length!==guarded.length||result.some(r=>r?.success===false))
       throw new Error('D1_BATCH_COMPLETION_UNCERTAIN');
     return {ok:true,committed:true,batch_id:plan.batch_id,inserted_count:plan.selected_count,
       reading_date:plan.reading_date,writeAuthorized:true};
