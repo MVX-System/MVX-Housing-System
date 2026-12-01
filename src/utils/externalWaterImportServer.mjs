@@ -3,6 +3,7 @@
  * Explicitly separate from public/resident water routes.
  */
 import { assessServerRow } from './externalWaterImportPolicy.mjs';
+import { handleExternalWaterImportCommit } from './externalWaterImportCommitRoute.mjs';
 
 export const B5C_TEST_API_HOST = 'mvx-housing-api-test.mvx-system.workers.dev';
 const MAX_BODY_BYTES = 512 * 1024;
@@ -172,11 +173,17 @@ export async function handleExternalPreview(ctx,Auth){
     return {ok:true,...data};
   }catch{return {ok:false,error:'authority_unavailable'};}
 }
+/** PR-10K.8B5E.13E.9: one registered /commit route, server implementation wired.
+ * The in-source release gate cannot be flipped by Cloudflare configuration.
+ * A separately reviewed TEST release must explicitly change this constant to true.
+ */
+export const EXTERNAL_COMMIT_ROUTE_APPROVED = false;
 export async function handleExternalCommit(ctx,Auth){
-  const admin=await Auth.requireAdmin(ctx);
-  if(!admin) return {error:'forbidden'};
-  // Deliberately disabled until B5D schema, atomic transaction and B5E review are accepted.
-  return {ok:false,error:'external_import_commit_not_enabled',writeAuthorized:false};
+  // First gate: absolutely no authentication or D1 access while release is disabled.
+  if (EXTERNAL_COMMIT_ROUTE_APPROVED !== true)
+    return {ok:false,error:'external_import_commit_not_enabled',writeAuthorized:false};
+  // Second gate: strict TEST hostname, env flag, Admin and D1 assertions in the handler.
+  return handleExternalWaterImportCommit(ctx,Auth);
 }
 export function registerExternalWaterImportRoutes({Router,Auth}){
   Router.register('POST','/api/admin/external-water-import/preview',ctx=>handleExternalPreview(ctx,Auth));
