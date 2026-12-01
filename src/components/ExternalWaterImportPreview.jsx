@@ -1,6 +1,6 @@
 /** PR-10K.8B5E.5 — accepted local Excel preview plus TEST-only server review.
  * Explicit actions send only synthetic test-source rows via the authenticated API.
- * Prepare writes audit metadata only. Separate two-reading TEST Commit requires runtime authorization.
+ * Prepare writes audit metadata only. TEST Commit requires separate runtime authorization; arbitrary reviewed subset up to 500.
  * React remounts on reporting-period change (key=period.id).
  */
 import { useMemo, useRef, useState } from 'react';
@@ -16,7 +16,7 @@ import { buildReadOnlyRegistryMatch } from '../utils/externalWaterRegistryPrevie
 const I18N = {
   lv: {
     title: 'Ārējo ūdens skaitītāju rādījumu priekšskatījums', choose: 'Izvēlēties Excel failu',
-    warning: 'Priekšskatījums un salīdzināšana ar MVX. Ierakstīšanai vajadzīga atsevišķa divu TEST rādījumu atļauja.',
+    warning: 'Priekšskatījums un salīdzināšana ar MVX. Ierakstīšanai vajadzīga atsevišķa TEST atļauja.',
     period: 'Izvēlētais pārskata periods', file: 'Izvēlētais fails', inspecting: 'Notiek faila pārbaude…',
     blocks: 'Dzīvokļu bloki', valid: 'Pareiza formāta rādījumi', blanks: 'Tukšās pozīcijas', invalid: 'Nederīgs formāts',
     hold: 'Jāpārbauda Excel dati (HOLD)', match: 'Jāsalīdzina ar MVX',
@@ -27,13 +27,13 @@ const I18N = {
     error: 'Failu nevar apstrādāt', awaiting: 'Izvēlieties .xlsx failu no šīs ierīces; faila ceļš netiek saglabāts.',
     noPeriod: 'Pirms faila izvēles norādiet pārskata periodu.',
     serverTitle:'Servera pārbaude (TEST)', serverCheck:'Pārbaudīt ar TEST serveri', serverPrepare:'Sagatavot importa partiju (tikai audits)', serverNote:'Servera pārbaude pārsūta atlasītos skaitītāju datus uz autorizēto TEST API. Sagatavošana pievieno tikai audita ierakstus. Skaitītāju rādījumi netiek saglabāti.', serverConfirm:'Izveidot TEST audita partiju? Skaitītāju rādījumi NETIKS saglabāti.', serverUnavailable:'TEST servera pārbaudei izvēlieties tikai sintētisku failu ar nosaukumu MVX-TEST-...xlsx un slēgtu periodu.', serverResult:'Servera rezultāti', serverPrepared:'Audita partija sagatavota', serverNoCandidate:'Nav kandidātu sagatavošanai.', serverError:'Servera pārbaude nav izdevusies',
-    reviewButton:'Pārskatīt sagatavoto partiju (bez ierakstīšanas)', reviewTitle:'Kandidātu pārbaude — tikai TEST', reviewHint:'Atzīmējiet pozīcijas turpmākai pārbaudei. Šajā posmā nekas netiek apstiprināts vai saglabāts.', reviewSelect:'Atlasīt', reviewSelected:'Atzīmēti', reviewPrev:'Iepriekšējais, m³', reviewNew:'Jaunais, m³', reviewUse:'Patēriņš, m³', reviewDate:'Uzskaites datums', reviewHold:'HOLD (nav atlasāms)', reviewNoCommit:'Commit ir izslēgts. Atlase ir tikai lokāla pārlūkā.', reviewCheckSelection:'Pārbaudīt atlasi (bez ierakstīšanas)', reviewDraftSummary:'Atlases projekts', reviewTotalUse:'Kopējais patēriņš', reviewError:'Neizdevās nolasīt servera pārskatu', pilotCommit:'Ierakstīt 2 TEST rādījumus (ar apstiprinājumu)', pilotHint:'TEST izmēģinājums: tikai 2 rādījumi. Ierakstīšanai ievadiet COMMIT TEST 2 un apstipriniet.', pilotDone:'TEST ieraksti saglabāti', pilotFailed:'TEST Commit nav izpildīts — pārbaudiet statusu, neatkārtojiet akli.',
+    reviewButton:'Pārskatīt sagatavoto partiju (bez ierakstīšanas)', reviewTitle:'Kandidātu pārbaude — tikai TEST', reviewHint:'Atzīmējiet pozīcijas turpmākai pārbaudei. Šajā posmā nekas netiek apstiprināts vai saglabāts.', reviewSelect:'Atlasīt', reviewSelected:'Atzīmēti', reviewPrev:'Iepriekšējais, m³', reviewNew:'Jaunais, m³', reviewUse:'Patēriņš, m³', reviewDate:'Uzskaites datums', reviewHold:'HOLD (nav atlasāms)', reviewNoCommit:'Commit ir izslēgts. Atlase ir tikai lokāla pārlūkā.', reviewCheckSelection:'Pārbaudīt atlasi (bez ierakstīšanas)', reviewDraftSummary:'Atlases projekts', reviewTotalUse:'Kopējais patēriņš', reviewError:'Neizdevās nolasīt servera pārskatu', pilotCommit:'Ierakstīt atlasītos TEST rādījumus', pilotHint:'TEST: ierakstīšana tikai ar apstiprinājumu. Ievadiet COMMIT TEST N, kur N ir atlasīto rādījumu skaits.', pilotDone:'TEST ieraksti saglabāti', pilotFailed:'TEST Commit nav izpildīts — pārbaudiet statusu, neatkārtojiet akli.',
     matchTitle: 'Salīdzināšana ar MVX (bez saglabāšanas)', matchPending:'MVX dati izvēlētajam periodam vēl nav gatavi',
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'MVX rādījums jau ir', matchSame:'Vienāda vērtība MVX', matchPolicy:'Atbilst, jāapstiprina importa noteikumi',
   },
   en: {
     title: 'External water readings — local preview', choose: 'Choose Excel file',
-    warning: 'Preview and matching with MVX. Writing requires separate authorization for the two-reading TEST pilot.',
+    warning: 'Preview and matching with MVX. Writing is TEST-only and requires separate temporary authorization.',
     period: 'Selected reporting period', file: 'Selected file', inspecting: 'Checking file…',
     blocks: 'Apartment blocks', valid: 'Valid-format readings', blanks: 'Blank slots', invalid: 'Invalid format',
     hold: 'Source records requiring review (HOLD)', match: 'Awaiting MVX matching',
@@ -44,7 +44,7 @@ const I18N = {
     error: 'Cannot process file', awaiting: 'Choose an .xlsx file on this device; the path is never stored.',
     noPeriod: 'Select a reporting period before choosing a file.',
     serverTitle:'Server verification (TEST)', serverCheck:'Verify with TEST server', serverPrepare:'Prepare import batch (audit only)', serverNote:'Server verification sends selected meter data to the authenticated TEST API. Prepare creates audit entries only. Meter readings are NOT saved.', serverConfirm:'Create TEST audit batch? No meter readings will be written.', serverUnavailable:'For TEST server verification, choose a synthetic MVX-TEST-...xlsx file and a closed period.', serverResult:'Server decisions', serverPrepared:'Audit batch prepared', serverNoCandidate:'No candidates to prepare.', serverError:'Server verification failed',
-    reviewButton:'Review prepared batch (read only)', reviewTitle:'Administrator candidate review — TEST only', reviewHint:'Select rows for future verification. This stage does not approve or save anything.', reviewSelect:'Select', reviewSelected:'Selected', reviewPrev:'Previous, m³', reviewNew:'New, m³', reviewUse:'Consumption, m³', reviewDate:'Accounting date', reviewHold:'HOLD (not selectable)', reviewNoCommit:'Commit is disabled. Selection exists in this browser only.', reviewCheckSelection:'Check selected rows (no write)', reviewDraftSummary:'Unsubmitted selection', reviewTotalUse:'Total consumption', reviewError:'Server read-only review failed', pilotCommit:'Commit 2 TEST readings (confirm)', pilotHint:'TEST pilot only: exactly 2 readings. Enter COMMIT TEST 2 and confirm before writing.', pilotDone:'TEST readings committed', pilotFailed:'TEST Commit was not confirmed — check status before retrying.',
+    reviewButton:'Review prepared batch (read only)', reviewTitle:'Administrator candidate review — TEST only', reviewHint:'Select rows for future verification. This stage does not approve or save anything.', reviewSelect:'Select', reviewSelected:'Selected', reviewPrev:'Previous, m³', reviewNew:'New, m³', reviewUse:'Consumption, m³', reviewDate:'Accounting date', reviewHold:'HOLD (not selectable)', reviewNoCommit:'Commit is disabled. Selection exists in this browser only.', reviewCheckSelection:'Check selected rows (no write)', reviewDraftSummary:'Unsubmitted selection', reviewTotalUse:'Total consumption', reviewError:'Server read-only review failed', pilotCommit:'Commit selected TEST readings', pilotHint:'TEST only: enter COMMIT TEST N where N is the number of selected readings, then confirm.', pilotDone:'TEST readings committed', pilotFailed:'TEST Commit was not confirmed — check status before retrying.',
     matchTitle: 'MVX meter matching (no saving)', matchPending:'MVX report for this period is not ready',
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'Already in MVX', matchSame:'Same value in MVX', matchPolicy:'Matched, import policy review needed',
   },
@@ -61,7 +61,7 @@ const I18N = {
     error: 'Не удалось обработать файл', awaiting: 'Выберите .xlsx на этом устройстве; путь не сохраняется.',
     noPeriod: 'Перед выбором файла укажите отчётный период.',
     serverTitle:'Серверная проверка (TEST)', serverCheck:'Сверить с TEST-сервером', serverPrepare:'Подготовить партию (только аудит)', serverNote:'Серверная проверка передаёт выбранные данные счётчиков в авторизованный TEST API. Prepare создаёт только записи аудита. Показания НЕ сохраняются.', serverConfirm:'Создать партию аудита в TEST? Показания в базу записаны НЕ будут.', serverUnavailable:'Для проверки TEST-сервера выберите синтетический файл MVX-TEST-...xlsx и закрытый период.', serverResult:'Решения сервера', serverPrepared:'Партия аудита подготовлена', serverNoCandidate:'Нет кандидатов для подготовки.', serverError:'Ошибка серверной проверки',
-    reviewButton:'Проверить подготовленную партию (без записи)', reviewTitle:'Просмотр кандидатов администратором — только TEST', reviewHint:'Отметьте позиции для будущей проверки. На этом этапе ничего не подтверждается и не записывается.', reviewSelect:'Выбрать', reviewSelected:'Отмечено', reviewPrev:'Предыдущее, м³', reviewNew:'Новое, м³', reviewUse:'Расход, м³', reviewDate:'Учётная дата', reviewHold:'HOLD (нельзя выбрать)', reviewNoCommit:'Commit отключён. Выбор сохраняется только в текущем просмотре.', reviewCheckSelection:'Проверить выбор (без записи)', reviewDraftSummary:'Неподтверждённый выбор', reviewTotalUse:'Суммарный расход', reviewError:'Ошибка серверного просмотра', pilotCommit:'Записать 2 TEST-показания (с подтверждением)', pilotHint:'Только TEST: ровно 2 показания. Для записи введите COMMIT TEST 2 и подтвердите действие.', pilotDone:'TEST-показания записаны', pilotFailed:'Commit не подтверждён — проверьте состояние, не повторяйте запись вслепую.',
+    reviewButton:'Проверить подготовленную партию (без записи)', reviewTitle:'Просмотр кандидатов администратором — только TEST', reviewHint:'Отметьте позиции для будущей проверки. На этом этапе ничего не подтверждается и не записывается.', reviewSelect:'Выбрать', reviewSelected:'Отмечено', reviewPrev:'Предыдущее, м³', reviewNew:'Новое, м³', reviewUse:'Расход, м³', reviewDate:'Учётная дата', reviewHold:'HOLD (нельзя выбрать)', reviewNoCommit:'Commit отключён. Выбор сохраняется только в текущем просмотре.', reviewCheckSelection:'Проверить выбор (без записи)', reviewDraftSummary:'Неподтверждённый выбор', reviewTotalUse:'Суммарный расход', reviewError:'Ошибка серверного просмотра', pilotCommit:'Записать выбранные TEST-показания', pilotHint:'Только TEST: для записи введите COMMIT TEST N, где N — количество выбранных показаний, затем подтвердите.', pilotDone:'TEST-показания записаны', pilotFailed:'Commit не подтверждён — проверьте состояние, не повторяйте запись вслепую.',
     matchTitle: 'Сопоставление со счётчиками MVX (без записи)', matchPending:'Отчёт MVX за выбранный период ещё не готов',
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'Уже есть в MVX', matchSame:'Совпадает с MVX', matchPolicy:'Совпадает счётчик, требуется проверка условий импорта',
   },
@@ -172,25 +172,24 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
     setSelectionDraft(null);
     setSelectedOrdinals(old=>toggleReadOnlySelection(adminReview,old,ordinal,checked));
   };
-  const commitTwoSyntheticTestReadings = async () => {
+  const commitSelectedSyntheticTestReadings = async () => {
     if(serverBusy || pilotCommitResult || !serverRequest || !adminReview ||
-       !selectionDraft || selectionDraft.selected_count!==2 ||
-       selectedOrdinals.length!==2 ||
+       !selectionDraft || selectionDraft.selected_count<1 ||
+       selectionDraft.selected_count!==selectedOrdinals.length ||
        serverRequest.period_id!==adminReview.period_id ||
-       adminReview.reading_date!=='2026-10-31' ||
        window.location.hostname!=='mvx-housing-system-test.pages.dev') return;
-    if(window.prompt(`${t.pilotHint}\n2 / 2 · ${adminReview.reading_date} · ${selectionDraft.total_consumption_m3} m³`) !== 'COMMIT TEST 2') return;
-    if(!window.confirm(`${t.pilotCommit}\n2 / 2 · ${adminReview.reading_date} · ${selectionDraft.total_consumption_m3} m³`)) return;
+    if(window.prompt(`${t.pilotHint}\n${selectionDraft.selected_count} / ${selectionDraft.candidate_count} · ${adminReview.reading_date} · ${selectionDraft.total_consumption_m3} m³`) !== `COMMIT TEST ${selectionDraft.selected_count}`) return;
+    if(!window.confirm(`${t.pilotCommit}\n${selectionDraft.selected_count} / ${selectionDraft.candidate_count} · ${adminReview.reading_date} · ${selectionDraft.total_consumption_m3} m³`)) return;
     const generation=serverGeneration.current;
     setServerBusy(true);setServerError('');
     try {
       const payload=buildExplicitApprovalRequestOffline({review:adminReview,ordinals:selectedOrdinals,source:serverRequest,confirmed:true});
       const result=await api('/api/admin/external-water-import/commit',{method:'POST',body:JSON.stringify(payload)});
-      if(result?.ok!==true || result?.committed!==true || result?.inserted_count!==2 ||
+      if(result?.ok!==true || result?.committed!==true || result?.inserted_count!==selectionDraft.selected_count ||
          result?.reading_date!==adminReview.reading_date || result?.batch_id!==adminReview.batch_id) {
         throw new Error('TEST_PILOT_COMMIT_REJECTED');
       }
-      if(generation===serverGeneration.current) setPilotCommitResult({batch_id:result.batch_id,inserted_count:2,reading_date:result.reading_date});
+      if(generation===serverGeneration.current) setPilotCommitResult({batch_id:result.batch_id,inserted_count:selectionDraft.selected_count,reading_date:result.reading_date});
     } catch { if(generation===serverGeneration.current) setServerError('TEST_PILOT_COMMIT_UNCERTAIN_CHECK_BEFORE_RETRY'); }
     finally { if(generation===serverGeneration.current) setServerBusy(false); }
   };
@@ -264,15 +263,15 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
               onClick={()=>setSelectionDraft(summarizeUnsubmittedSelection(adminReview,selectedOrdinals))}
               style={{marginTop:10,padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.reviewCheckSelection}</button>
             {selectionDraft && <p role="status" style={{fontSize:12}}>{t.reviewDraftSummary}: <strong>{selectionDraft.selected_count} / {selectionDraft.candidate_count}</strong> · {t.reviewTotalUse}: <strong>{selectionDraft.total_consumption_m3} m³</strong> · {t.reviewDate}: <strong>{selectionDraft.reading_date}</strong></p>}
-            {serverRequest?.period_id===adminReview.period_id && adminReview.reading_date==='2026-10-31' &&
+            {serverRequest?.period_id===adminReview.period_id &&
               <div style={{marginTop:10,padding:9,border:'1px solid #d1d5db',borderRadius:8}}>
                 <p style={{fontSize:12}}>{t.pilotHint}</p>
-                <button type="button" onClick={commitTwoSyntheticTestReadings}
-                  disabled={serverBusy||!!pilotCommitResult||selectionDraft?.selected_count!==2||selectedOrdinals.length!==2}
+                <button type="button" onClick={commitSelectedSyntheticTestReadings}
+                  disabled={serverBusy||!!pilotCommitResult||!selectionDraft?.selected_count||selectionDraft.selected_count!==selectedOrdinals.length}
                   style={{padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.pilotCommit}</button>
                 {pilotCommitResult && <p role="status" style={{fontSize:12,fontWeight:650}}>{t.pilotDone}: {pilotCommitResult.inserted_count} · {pilotCommitResult.reading_date}</p>}
               </div>}
-            {!pilotCommitResult && (serverRequest?.period_id!==adminReview.period_id || adminReview.reading_date!=='2026-10-31') && <p style={{fontSize:12,fontWeight:650}}>{t.reviewNoCommit}</p>}
+            {!pilotCommitResult && (serverRequest?.period_id!==adminReview.period_id || !adminReview.reading_date) && <p style={{fontSize:12,fontWeight:650}}>{t.reviewNoCommit}</p>}
           </div>}
         </div>}
         {serverError && <p role="alert" style={{fontSize:12,color:'#b91c1c'}}>{t.serverError}: {serverError}</p>}
