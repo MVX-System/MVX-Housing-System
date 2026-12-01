@@ -119,21 +119,34 @@ export async function buildGuardedCommitFromD1({db,request,actorId,nowIso}){
   const prepared={...plan,selected_ordinals};
   return {plan:prepared,period,statements:guardedCommitStatements({plan:prepared,batch,items:its.results,period,actorId})};
 }
-/** PR-10K.8B5E.13E.18 — October 2026 TEST pilot, no environment-specific period ID.
- * TEST D1 is authoritative. The approved one-shot checkpoint is 35 total / 0
- * October readings; a changed checkpoint MUST fail closed, never auto-rebase.
- * The count and month guards run INSIDE the same atomic D1.batch as all writes.
+/** PR-10K.8B5E.13E.20 — audited October 2026 TEST pilot.
+ * Existing resident_portal rows #34/#35 were submitted Nov 4 but belong to
+ * the October reporting period. Accounting-date and reporting-period counts
+ * are DISTINCT invariants, not an OR union. Never overwrite resident rows.
+ * Every assertion is repeated INSIDE the same atomic D1.batch as writes.
  */
 export const TEST_TWO_READING_PILOT = Object.freeze({
   period_year:2026,period_month:10,reading_date:'2026-10-31',
-  selected_count:2,approved_total_readings:35,approved_october_readings:0
+  selected_count:2,approved_total_readings:35,
+  approved_october_date_readings:0,approved_october_period_readings:2,
+  approved_original_resident_readings:2
 });
-function countGate(n){
-  return guard('SELECT COUNT(*)=? FROM water_meter_readings',n);
-}
-function octoberGate(periodId,count){
+const RESIDENT_DATE='2026-11-04T09:34:40.549Z';
+function countGate(n){return guard('SELECT COUNT(*)=? FROM water_meter_readings',n);}
+function octoberDateGate(n){
   return guard(`SELECT COUNT(*)=? FROM water_meter_readings
-    WHERE reporting_period_id=? OR substr(reading_date,1,7)='2026-10'`,count,periodId);
+    WHERE substr(reading_date,1,7)='2026-10'`,n);
+}
+function octoberPeriodGate(periodId,n){
+  return guard(`SELECT COUNT(*)=? FROM water_meter_readings WHERE reporting_period_id=?`,n,periodId);
+}
+function originalResidentsSql(){
+  return `SELECT COUNT(*) FROM water_meter_readings
+    WHERE reporting_period_id=? AND status='active' AND submission_source='resident_portal'
+    AND reading_date=? AND ((id=34 AND meter_id=1) OR (id=35 AND meter_id=2))`;
+}
+function originalResidentsGate(periodId){
+  return guard(`(${originalResidentsSql()}) = 2`,periodId,RESIDENT_DATE);
 }
 export function guardedTestPilotBatch({request,plan,period,statements,dbSnapshot}){
   const expected=TEST_TWO_READING_PILOT;
@@ -148,19 +161,27 @@ export function guardedTestPilotBatch({request,plan,period,statements,dbSnapshot
     plan.selected_count!==expected.selected_count||
     !Array.isArray(statements)||!statements.length||
     !Number.isSafeInteger(dbSnapshot?.total_readings)||
-    !Number.isSafeInteger(dbSnapshot?.october_readings)||
+    !Number.isSafeInteger(dbSnapshot?.october_date_readings)||
+    !Number.isSafeInteger(dbSnapshot?.october_period_readings)||
+    !Number.isSafeInteger(dbSnapshot?.original_resident_readings)||
     dbSnapshot.total_readings!==expected.approved_total_readings||
-    dbSnapshot.october_readings!==expected.approved_october_readings)
+    dbSnapshot.october_date_readings!==expected.approved_october_date_readings||
+    dbSnapshot.october_period_readings!==expected.approved_october_period_readings||
+    dbSnapshot.original_resident_readings!==expected.approved_original_resident_readings)
     fail('TEST_PILOT_SCOPE_OR_BASELINE_CHANGED');
   return [
     guard(`SELECT COUNT(*)=1 FROM water_reporting_periods
       WHERE id=? AND period_year=? AND period_month=? AND status='closed'`,
       id,expected.period_year,expected.period_month),
-    countGate(dbSnapshot.total_readings),
-    octoberGate(id,0),
+    countGate(expected.approved_total_readings),
+    octoberDateGate(expected.approved_october_date_readings),
+    octoberPeriodGate(id,expected.approved_october_period_readings),
+    originalResidentsGate(id),
     ...statements,
-    countGate(dbSnapshot.total_readings+expected.selected_count),
-    octoberGate(id,expected.selected_count)
+    countGate(expected.approved_total_readings+expected.selected_count),
+    octoberDateGate(expected.approved_october_date_readings+expected.selected_count),
+    octoberPeriodGate(id,expected.approved_october_period_readings+expected.selected_count),
+    originalResidentsGate(id)
   ];
 }
 /** Registered by the existing Worker route, but disabled unless TEST env opts in. */
@@ -181,10 +202,14 @@ export async function handleExternalWaterImportCommit(ctx,Auth){
     const {plan,period,statements}=await buildGuardedCommitFromD1({db,request:input,actorId,nowIso:new Date().toISOString()});
     // Fresh D1 checkpoint (never browser values); checked again atomically in D1.batch.
     const snapshot=await db.prepare(`SELECT COUNT(*) AS total_readings,
-      (SELECT COUNT(*) FROM water_meter_readings WHERE reporting_period_id=?
-       OR substr(reading_date,1,7)='2026-10') AS october_readings
-      FROM water_meter_readings`).bind(period.id).first();
-    const dbSnapshot={total_readings:snapshot?.total_readings,october_readings:snapshot?.october_readings};
+      (SELECT COUNT(*) FROM water_meter_readings WHERE substr(reading_date,1,7)='2026-10') AS october_date_readings,
+      (SELECT COUNT(*) FROM water_meter_readings WHERE reporting_period_id=?) AS october_period_readings,
+      (${originalResidentsSql()}) AS original_resident_readings
+      FROM water_meter_readings`).bind(period.id,period.id,RESIDENT_DATE).first();
+    const dbSnapshot={total_readings:snapshot?.total_readings,
+      october_date_readings:snapshot?.october_date_readings,
+      october_period_readings:snapshot?.october_period_readings,
+      original_resident_readings:snapshot?.original_resident_readings};
     const guarded=guardedTestPilotBatch({request:input,plan,period,statements,dbSnapshot});
     // Cloudflare D1.batch executes in one transaction. A guard SQL error cancels all writes.
     const result=await db.batch(guarded.map(s=>db.prepare(s.sql).bind(...s.params)));
