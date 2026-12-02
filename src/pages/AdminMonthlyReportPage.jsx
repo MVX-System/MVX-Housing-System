@@ -94,6 +94,9 @@ const TEXT = {
     uiFilterFloor: "Floor",
     uiFilterAnySection: "All sections",
     uiFilterAnyFloor: "All floors",
+    uiFilterMissing: "At least one meter reading missing",
+    uiQuickFilterActive: "Quick filter",
+    uiQuickFilterHint: "Double-click to filter apartments (Enter or Space also works)",
     uiFilterClear: "Clear filters",
     uiFilterResult: (visible, total) => `${visible} of ${total} apartments`,
     uiFilterNoMatches: "No apartments match the selected filters.",
@@ -320,6 +323,9 @@ const TEXT = {
     uiFilterFloor: "Stāvs",
     uiFilterAnySection: "Visas sekcijas",
     uiFilterAnyFloor: "Visi stāvi",
+    uiFilterMissing: "Trūkst vismaz viena skaitītāja rādījuma",
+    uiQuickFilterActive: "Ātrais filtrs",
+    uiQuickFilterHint: "Dubultklikšķis filtrē dzīvokļus (arī Enter vai atstarpes taustiņš)",
     uiFilterClear: "Notīrīt filtrus",
     uiFilterResult: (visible, total) => `${visible} no ${total} dzīvokļiem`,
     uiFilterNoMatches: "Neviens dzīvoklis neatbilst atlasītajiem filtriem.",
@@ -546,6 +552,9 @@ const TEXT = {
     uiFilterFloor: "Этаж",
     uiFilterAnySection: "Все секции",
     uiFilterAnyFloor: "Все этажи",
+    uiFilterMissing: "Есть пропущенные показания",
+    uiQuickFilterActive: "Быстрый фильтр",
+    uiQuickFilterHint: "Дважды щёлкните для отбора квартир (или нажмите Enter / Пробел)",
     uiFilterClear: "Сбросить фильтры",
     uiFilterResult: (visible, total) => `${visible} из ${total} квартир`,
     uiFilterNoMatches: "По выбранным условиям квартиры не найдены.",
@@ -1054,6 +1063,21 @@ export default function AdminMonthlyReportPage() {
           b.apartment_number
         )
     );
+
+  // PR-10K.UI.3 summary-row quick filter: reset the other selectors to
+  // keep this shortcut's results aligned with the unfiltered summary count.
+  const applyCoverageQuickFilter = (status) => {
+    const next = apartmentStatusFilter === status ? 'all' : status;
+    setApartmentStatusFilter(next);
+    setApartmentNumberQuery('');
+    setApartmentSectionFilter('');
+    setApartmentFloorFilter('');
+    window.requestAnimationFrame(() => {
+      document.getElementById('mvx-monthly-apartment-details')?.scrollIntoView({
+        behavior: 'smooth', block: 'start'
+      });
+    });
+  };
 
   const filteredApartmentSelection = filterMonthlyApartmentGroups(apartmentGroups, {
     status: apartmentStatusFilter,
@@ -2683,6 +2707,9 @@ export default function AdminMonthlyReportPage() {
 
             <SummaryGroupCard
               title={text.apartments}
+              onItemDoubleClick={applyCoverageQuickFilter}
+              activeFilter={apartmentStatusFilter}
+              activationHint={text.uiQuickFilterHint}
               primaryLabel={text.total}
               primaryValue={
                 summary.apartments_total
@@ -2690,24 +2717,29 @@ export default function AdminMonthlyReportPage() {
               items={[
                 {
                   label: text.apartmentsAny,
+                  filterStatus: "any",
                   value: submissionCoverage?.any ?? "—",
                 },
                 {
                   label: text.apartmentsSubmitted,
+                  filterStatus: "complete",
                   value: submissionCoverage?.complete ?? "—",
                 },
                 {
                   label: text.apartmentsPartial,
+                  filterStatus: "partial",
                   value: submissionCoverage?.partial ?? "—",
                   warning: (submissionCoverage?.partial ?? 0) > 0,
                 },
                 {
                   label: text.apartmentsNone,
+                  filterStatus: "none",
                   value: submissionCoverage?.none ?? "—",
                   warning: (submissionCoverage?.none ?? 0) > 0,
                 },
                 {
                   label: text.apartmentsMissing,
+                  filterStatus: "missing",
                   value: submissionCoverage?.withMissing ?? "—",
                   warning: (submissionCoverage?.withMissing ?? 0) > 0,
                 },
@@ -2772,6 +2804,26 @@ export default function AdminMonthlyReportPage() {
 
           </div>
 
+          {/* UI.3: show selection even while apartment filters are collapsed. */}
+          {apartmentStatusFilter !== 'all' && (
+            <div role="status" style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap',
+              padding:'10px 14px',border:'1px solid #93c5fd',borderRadius:10,
+              background:'#eff6ff',color:'#1e40af',fontSize:13,marginBottom:14}}>
+              <strong>{text.uiQuickFilterActive}:</strong>
+              <span>{({any:text.apartmentsAny,complete:text.apartmentsSubmitted,
+                partial:text.apartmentsPartial,none:text.apartmentsNone,
+                missing:text.apartmentsMissing,attention:text.uiFilterAttention})[apartmentStatusFilter]}</span>
+              <span>{text.uiFilterResult(filteredApartmentGroups.length, apartmentGroups.length)}</span>
+              <button type="button" onClick={() => {
+                setApartmentStatusFilter('all');setApartmentNumberQuery('');
+                setApartmentSectionFilter('');setApartmentFloorFilter('');
+              }} style={{padding:'6px 10px',border:'1px solid #93c5fd',borderRadius:8,
+                background:'#fff',color:'#1d4ed8',cursor:'pointer',fontSize:12}}>
+                {text.uiFilterClear}
+              </button>
+            </div>
+          )}
+
           {/* PR-10K.UI.1 — client-side view filters; report summary and XLSX remain unfiltered. */}
           <section style={{padding:18, border:'1px solid #e5e7eb', borderRadius:16, background:'#fff', marginBottom:18}}>
             <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap',marginBottom:filterPanelExpanded ? 12 : 0}}>
@@ -2793,7 +2845,7 @@ export default function AdminMonthlyReportPage() {
                   {[
                     ['all',text.uiFilterAll],['complete',text.uiFilterComplete],
                     ['partial',text.uiFilterPartial],['none',text.uiFilterNone],
-                    ['any',text.uiFilterAny],['attention',text.uiFilterAttention]
+                    ['any',text.uiFilterAny],['missing',text.uiFilterMissing],['attention',text.uiFilterAttention]
                   ].map(([value,label])=><option key={value} value={value}>{label}</option>)}
                 </select>
               </label>
@@ -3808,6 +3860,7 @@ export default function AdminMonthlyReportPage() {
           </section>
 
           <section
+            id="mvx-monthly-apartment-details"
             style={{
               marginTop: 20,
               padding: 18,
@@ -3979,6 +4032,10 @@ function SummaryGroupCard({
   primaryLabel = "Total",
   primaryValue,
   items = [],
+  onItemDoubleClick = null,
+  activeFilter = null,
+  activationHint = '',
+
 }) {
 
   return (
@@ -4067,6 +4124,18 @@ function SummaryGroupCard({
 
             <div
               key={item.label}
+              role={item.filterStatus && onItemDoubleClick ? 'button' : undefined}
+              tabIndex={item.filterStatus && onItemDoubleClick ? 0 : undefined}
+              aria-pressed={item.filterStatus && onItemDoubleClick ? item.filterStatus === activeFilter : undefined}
+              title={item.filterStatus && onItemDoubleClick ? activationHint : undefined}
+              onDoubleClick={item.filterStatus && onItemDoubleClick
+                ? () => onItemDoubleClick(item.filterStatus) : undefined}
+              onKeyDown={item.filterStatus && onItemDoubleClick ? (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onItemDoubleClick(item.filterStatus);
+                }
+              } : undefined}
               style={{
                 display: "flex",
                 justifyContent:
@@ -4081,10 +4150,12 @@ function SummaryGroupCard({
                   item.warning
                     ? 8
                     : 0,
-                background:
-                  item.warning
-                    ? "#fff7ed"
-                    : "transparent",
+                background: item.filterStatus === activeFilter && onItemDoubleClick
+                  ? '#dbeafe' : item.warning ? "#fff7ed" : "transparent",
+                boxShadow: item.filterStatus === activeFilter && onItemDoubleClick
+                  ? 'inset 0 0 0 2px #2563eb' : 'none',
+                cursor: item.filterStatus && onItemDoubleClick ? 'pointer' : 'default',
+                userSelect: item.filterStatus && onItemDoubleClick ? 'none' : 'auto',
               }}
             >
 

@@ -30,6 +30,7 @@ export function classifyApartmentReadings(rows) {
     none: submitted === 0,
     complete: list.length > 0 && submitted === list.length,
     partial: submitted > 0 && submitted < list.length,
+    missing: list.length > 0 && submitted < list.length,
     any: submitted > 0,
     attention: hasProblem || submitted < list.length,
   };
