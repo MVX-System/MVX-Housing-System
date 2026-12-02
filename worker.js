@@ -32087,6 +32087,8 @@ Router.register(
         SELECT
           a.id AS apartment_id,
           a.number AS apartment_number,
+          a.section AS apartment_section,
+          a.floor AS apartment_floor,
 
           wm.id AS meter_id,
           wm.type,

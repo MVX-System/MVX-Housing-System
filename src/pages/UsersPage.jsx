@@ -54,6 +54,7 @@ const TEXT = {
     backToApartment: "Back to apartment",
     status: "Status",
     actions: "Actions",
+    openRowHint: "Double-click a row to view user details. Press Enter to open from the keyboard.",
     view: "View",
     edit: "Edit",
     assign: "Assignments",
@@ -144,6 +145,7 @@ const TEXT = {
     backToApartment: "Atpakaļ uz dzīvokli",
     status: "Statuss",
     actions: "Darbības",
+    openRowHint: "Veiciet dubultklikšķi uz rindas, lai skatītu lietotāju. Tastatūrā nospiediet Enter.",
     view: "Skatīt",
     edit: "Rediģēt",
     assign: "Piesaistes",
@@ -234,6 +236,7 @@ const TEXT = {
     backToApartment: "Вернуться к квартире",
     status: "Статус",
     actions: "Действия",
+    openRowHint: "Двойной клик по строке — просмотр пользователя. Enter — открыть с клавиатуры.",
     view: "Просмотр",
     edit: "Редактировать",
     assign: "Связи с квартирами",
@@ -374,6 +377,14 @@ function ApartmentChips({
       ))}
     </div>
   );
+}
+
+// PR-10K.UI.1 — A row shows apartment information as text, not action buttons.
+function userApartmentText(user) {
+  const values = [user?.owner_apartments, user?.resident_apartments]
+    .flatMap(value => String(value ?? '').split(','))
+    .map(value => value.trim()).filter(Boolean);
+  return [...new Set(values)].join(', ') || '—';
 }
 
 function Field({
@@ -1922,43 +1933,38 @@ export default function UsersPage() {
               <th>{text.phone}</th>
               <th>{text.apartments}</th>
               <th>{text.status}</th>
-              <th>{text.actions}</th>
             </tr>
           </thead>
 
           <tbody>
             {filteredUsers.map(
               (user) => (
-                <tr key={user.id}>
+                <tr
+                  key={user.id}
+                  tabIndex={0}
+                  aria-label={`${text.view}: ${user.nick || `#${user.id}`}`}
+                  title={text.openRowHint}
+                  style={{cursor: 'pointer'}}
+                  onDoubleClick={(event) => {
+                    if (!event.target.closest('a,button,input,select,textarea')) {
+                      openUserDetails(user, 'view');
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                      event.preventDefault();
+                      openUserDetails(user, 'view');
+                    }
+                  }}
+                >
                   <td>{user.id}</td>
 
                   <td>{user.nick || "—"}</td>
 
                   <td>
-                    {(
-                      user.first_name ||
-                      user.last_name
-                    ) ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openUserDetails(
-                            user,
-                            "view"
-                          )
-                        }
-                        style={linkButtonStyle}
-                      >
-                        {[
-                          user.first_name,
-                          user.last_name,
-                        ]
-                          .filter(Boolean)
-                          .join(" ")}
-                      </button>
-                    ) : (
-                      "—"
-                    )}
+                    {(user.first_name || user.last_name)
+                      ? [user.first_name, user.last_name].filter(Boolean).join(' ')
+                      : '—'}
                   </td>
 
                   <td>
@@ -1985,28 +1991,7 @@ export default function UsersPage() {
                     )}
                   </td>
 
-                  <td>
-                    <ApartmentChips
-                      value={[
-                        user.owner_apartments,
-                        user.resident_apartments,
-                      ]
-                        .filter(Boolean)
-                        .join(",")}
-                      onOpen={
-                        openApartment
-                      }
-                      singularLabel={
-                        text.apartmentSingular
-                      }
-                      pluralLabel={
-                        text.apartmentPlural
-                      }
-                      disabled={
-                        openedFromApartments
-                      }
-                    />
-                  </td>
+                  <td>{userApartmentText(user)}</td>
 
                   <td>
                     <span
@@ -2024,66 +2009,7 @@ export default function UsersPage() {
                     </span>
                   </td>
 
-                  <td>
-                    <div
-                      style={actionsStyle}
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openUserDetails(
-                            user,
-                            "view"
-                          )
-                        }
-                        style={smallButtonStyle}
-                      >
-                        {text.view}
-                      </button>
 
-                      <button
-                        type="button"
-                        hidden={!canMutateUsers}
-                        onClick={() =>
-                          openUserDetails(
-                            user,
-                            "edit"
-                          )
-                        }
-                        style={smallButtonStyle}
-                      >
-                        {text.edit}
-                      </button>
-
-                      <button
-                        type="button"
-                        hidden={!canMutateUsers}
-                        onClick={() =>
-                          openRoleManagement(
-                            user
-                          )
-                        }
-                        style={smallButtonStyle}
-                      >
-                        {text.manageRoles}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openAssignments(
-                            user
-                          )
-                        }
-                        style={smallButtonStyle}
-                      >
-                        {canMutateUsers
-                    ? text.assign
-                    : text.assignmentTitle}
-                      </button>
-
-                    </div>
-                  </td>
                 </tr>
               )
             )}
@@ -2098,7 +2024,20 @@ export default function UsersPage() {
           (user) => (
             <article
               key={user.id}
-              style={mobileCardStyle}
+              style={{...mobileCardStyle, cursor: 'pointer'}}
+              tabIndex={0}
+              aria-label={`${text.view}: ${user.nick || `#${user.id}`}`}
+              onClick={(event) => {
+                if (!event.target.closest('a,button,input,select,textarea')) {
+                  openUserDetails(user, 'view');
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault();
+                  openUserDetails(user, 'view');
+                }
+              }}
             >
               <div
                 style={{
@@ -2108,16 +2047,7 @@ export default function UsersPage() {
                   gap: 10,
                 }}
               >
-                <button
-                  type="button"
-                  onClick={() =>
-                    openUserDetails(
-                      user,
-                      "view"
-                    )
-                  }
-                  style={linkButtonStyle}
-                >
+                <strong>
                   {(
                     user.first_name ||
                     user.last_name
@@ -2132,7 +2062,7 @@ export default function UsersPage() {
                         user.nick ||
                         `#${user.id}`
                       )}
-                </button>
+                </strong>
 
                 <span
                   style={statusBadgeStyle(
@@ -2183,88 +2113,11 @@ export default function UsersPage() {
                 )}
               </div>
 
-              <ApartmentChips
-                value={[
-                  user.owner_apartments,
-                  user.resident_apartments,
-                ]
-                  .filter(Boolean)
-                  .join(",")}
-                onOpen={
-                  openApartment
-                }
-                singularLabel={
-                  text.apartmentSingular
-                }
-                pluralLabel={
-                  text.apartmentPlural
-                }
-                disabled={
-                  openedFromApartments
-                }
-              />
-
-              <div
-                style={{
-                  ...actionsStyle,
-                  marginTop: 10,
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    openUserDetails(
-                      user,
-                      "view"
-                    )
-                  }
-                  style={smallButtonStyle}
-                >
-                  {text.view}
-                </button>
-
-                <button
-                  type="button"
-                  hidden={!canMutateUsers}
-                  onClick={() =>
-                    openUserDetails(
-                      user,
-                      "edit"
-                    )
-                  }
-                  style={smallButtonStyle}
-                >
-                  {text.edit}
-                </button>
-
-                <button
-                  type="button"
-                  hidden={!canMutateUsers}
-                  onClick={() =>
-                    openRoleManagement(
-                      user
-                    )
-                  }
-                  style={smallButtonStyle}
-                >
-                  {text.manageRoles}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    openAssignments(
-                      user
-                    )
-                  }
-                  style={smallButtonStyle}
-                >
-                  {canMutateUsers
-                    ? text.assign
-                    : text.assignmentTitle}
-                </button>
-
+              <div style={mobileMetaStyle}>
+                <strong>{text.apartments}:</strong>{' '}{userApartmentText(user)}
               </div>
+
+
             </article>
           )
         )}
@@ -2640,31 +2493,45 @@ export default function UsersPage() {
 
             <InfoRow
               label={text.status}
-              value={
-                Number(
-                  selectedUser.is_active
-                ) === 1
-                  ? text.active
-                  : text.inactive
-              }
+              value={Number(selectedUser.is_active) === 1 ? text.active : text.inactive}
+            />
+            <InfoRow
+              label={text.apartments}
+              value={userApartmentText({
+                ...users.find(user => Number(user.id) === Number(selectedUser.id)),
+                ...selectedUser,
+                owner_apartments: selectedUser.owner_apartments ?? users.find(user => Number(user.id) === Number(selectedUser.id))?.owner_apartments,
+                resident_apartments: selectedUser.resident_apartments ?? users.find(user => Number(user.id) === Number(selectedUser.id))?.resident_apartments,
+              })}
             />
 
-
-            <button
-              type="button"
-              hidden={!canMutateUsers}
-              onClick={() =>
-                openRoleManagement(
-                  selectedUser
-                )
-              }
-              style={{
-                ...secondarySmallButtonStyle,
-                width: "100%",
-              }}
-            >
-              {text.manageRoles}
-            </button>
+            {/* PR-10K.UI.1: all row actions now live inside the detail modal. */}
+            <div style={{...actionsStyle, flexWrap:'wrap', marginTop:8}}>
+              {canMutateUsers && (
+                <button type="button" style={secondarySmallButtonStyle}
+                  onClick={() => {
+                    const user = selectedUser;
+                    closeUserDetails();
+                    openUserDetails(user, 'edit');
+                  }}>
+                  {text.edit}
+                </button>
+              )}
+              {canMutateUsers && (
+                <button type="button" style={secondarySmallButtonStyle}
+                  onClick={() => openRoleManagement(selectedUser)}>
+                  {text.manageRoles}
+                </button>
+              )}
+              <button type="button" style={secondarySmallButtonStyle}
+                onClick={async () => {
+                  const user = selectedUser;
+                  closeUserDetails();
+                  await openAssignments(user);
+                }}>
+                {text.assignmentTitle}
+              </button>
+            </div>
 
 <div
               style={recoveryPanelStyle}
