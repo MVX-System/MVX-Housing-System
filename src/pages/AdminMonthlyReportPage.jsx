@@ -7,13 +7,17 @@ import { formatMvxDateTime } from "../utils/displayDate";
 import { localizeMeterLocation } from "../utils/meterLocation";
 
 import { selectDefaultMonthlyReportPeriod } from "../utils/selectMonthlyReportPeriod";
+import { filterMonthlyApartmentGroups } from "../utils/adminMonthlyReportFilters.mjs"; // PR-10K.UI.1 monthly report UI
 import {
   useEffect,
+  useCallback,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
 import useWater from "../hooks/useWater";
+import ExternalWaterImportPreview from "../components/ExternalWaterImportPreview.jsx";
 
 import {
   useTranslation,
@@ -51,6 +55,8 @@ const TEXT = {
       "Water meter collection status and monthly consumption summary.",
     downloadXlsx:
       "Download XLSX",
+    importData: "Import data",
+    closeImport: "Close import",
     loadingMonthlyReport:
       "Loading monthly report...",
     reportingPeriod:
@@ -73,6 +79,29 @@ const TEXT = {
     total:
       "Total",
 
+    uiFilterTitle: "Filter apartments",
+    uiFilterStatus: "Reading status",
+    uiFilterAll: "All apartments",
+    uiFilterComplete: "All meters submitted",
+    uiFilterPartial: "Partially submitted",
+    uiFilterNone: "No readings submitted",
+    uiFilterAny: "At least one submitted",
+    uiFilterAttention: "Needs attention",
+    uiFilterQuery: "Apartment number / list / range",
+    uiFilterQueryHint: "e.g. 12 or 12, 14-18, 30 (exact numbers)",
+    uiFilterInvalid: "Use apartment numbers separated by commas or ranges (e.g. 12, 14-18).",
+    uiFilterSection: "Section",
+    uiFilterFloor: "Floor",
+    uiFilterAnySection: "All sections",
+    uiFilterAnyFloor: "All floors",
+    uiFilterMissing: "At least one meter reading missing",
+    uiQuickFilterActive: "Quick filter",
+    uiQuickFilterHint: "Double-click to filter apartments (Enter or Space also works)",
+    uiFilterClear: "Clear filters",
+    uiFilterResult: (visible, total) => `${visible} of ${total} apartments`,
+    uiFilterNoMatches: "No apartments match the selected filters.",
+    uiAttentionExpand: "Expand",
+    uiAttentionCollapse: "Collapse",
     attentionTitle:
       "Apartments requiring attention",
     attentionSubtitle:
@@ -260,6 +289,8 @@ const TEXT = {
       "Ūdens skaitītāju rādījumu apkopošanas statuss un mēneša patēriņa kopsavilkums.",
     downloadXlsx:
       "Lejupielādēt XLSX",
+    importData: "Datu imports",
+    closeImport: "Aizvērt importu",
     loadingMonthlyReport:
       "Notiek mēneša pārskata ielāde...",
     reportingPeriod:
@@ -282,6 +313,29 @@ const TEXT = {
     total:
       "Kopā",
 
+    uiFilterTitle: "Filtrēt dzīvokļus",
+    uiFilterStatus: "Rādījumu iesniegšanas statuss",
+    uiFilterAll: "Visi dzīvokļi",
+    uiFilterComplete: "Iesniegti visi rādījumi",
+    uiFilterPartial: "Iesniegti daļēji",
+    uiFilterNone: "Nav iesniegts neviens rādījums",
+    uiFilterAny: "Iesniegts vismaz viens",
+    uiFilterAttention: "Nepieciešama uzmanība",
+    uiFilterQuery: "Dzīvoklis / saraksts / diapazons",
+    uiFilterQueryHint: "piem., 12 vai 12, 14-18, 30",
+    uiFilterInvalid: "Izmantojiet dzīvokļu numurus, sarakstu vai diapazonu (12, 14-18).",
+    uiFilterSection: "Sekcija",
+    uiFilterFloor: "Stāvs",
+    uiFilterAnySection: "Visas sekcijas",
+    uiFilterAnyFloor: "Visi stāvi",
+    uiFilterMissing: "Trūkst vismaz viena skaitītāja rādījuma",
+    uiQuickFilterActive: "Ātrais filtrs",
+    uiQuickFilterHint: "Dubultklikšķis filtrē dzīvokļus (arī Enter vai atstarpes taustiņš)",
+    uiFilterClear: "Notīrīt filtrus",
+    uiFilterResult: (visible, total) => `${visible} no ${total} dzīvokļiem`,
+    uiFilterNoMatches: "Neviens dzīvoklis neatbilst atlasītajiem filtriem.",
+    uiAttentionExpand: "Izvērst",
+    uiAttentionCollapse: "Sakļaut",
     attentionTitle:
       "Dzīvokļi, kuriem jāpievērš uzmanība",
     attentionSubtitle:
@@ -469,6 +523,8 @@ const TEXT = {
       "Статус сбора показаний водомеров и сводка месячного потребления.",
     downloadXlsx:
       "Скачать XLSX",
+    importData: "Импорт данных",
+    closeImport: "Закрыть импорт",
     loadingMonthlyReport:
       "Загрузка ежемесячного отчёта...",
     reportingPeriod:
@@ -491,6 +547,29 @@ const TEXT = {
     total:
       "Всего",
 
+    uiFilterTitle: "Фильтр квартир",
+    uiFilterStatus: "Статус сдачи показаний",
+    uiFilterAll: "Все квартиры",
+    uiFilterComplete: "Сданы все показания",
+    uiFilterPartial: "Сданы частично",
+    uiFilterNone: "Показания не сданы",
+    uiFilterAny: "Сдано хотя бы одно",
+    uiFilterAttention: "Требуют внимания",
+    uiFilterQuery: "Квартира / список / диапазон",
+    uiFilterQueryHint: "например: 12 или 12, 14-18, 30",
+    uiFilterInvalid: "Укажите номера, список или диапазон (например: 12, 14-18).",
+    uiFilterSection: "Секция",
+    uiFilterFloor: "Этаж",
+    uiFilterAnySection: "Все секции",
+    uiFilterAnyFloor: "Все этажи",
+    uiFilterMissing: "Есть пропущенные показания",
+    uiQuickFilterActive: "Быстрый фильтр",
+    uiQuickFilterHint: "Дважды щёлкните для отбора квартир (или нажмите Enter / Пробел)",
+    uiFilterClear: "Сбросить фильтры",
+    uiFilterResult: (visible, total) => `${visible} из ${total} квартир`,
+    uiFilterNoMatches: "По выбранным условиям квартиры не найдены.",
+    uiAttentionExpand: "Развернуть",
+    uiAttentionCollapse: "Свернуть",
     attentionTitle:
       "Квартиры, требующие внимания",
     attentionSubtitle:
@@ -709,6 +788,60 @@ export default function AdminMonthlyReportPage() {
     setExpandedAttentionApartments
   ] = useState({});
 
+  const [attentionPanelExpanded, setAttentionPanelExpanded] = useState(false);
+  const [filterPanelExpanded, setFilterPanelExpanded] = useState(false);
+  // PR-10K.UI.2 isolated import dialog: mounted on demand, not inline.
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const importCloseButtonRef = useRef(null);
+  const importLaunchButtonRef = useRef(null);
+  const importDialogRef = useRef(null);
+  const importBusyRef = useRef(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const updateImportBusy = useCallback((value) => {
+    importBusyRef.current = Boolean(value);
+    setImportBusy(Boolean(value));
+  }, []);
+  const closeImportDialog = () => {
+    if (!importBusyRef.current) setImportDialogOpen(false);
+  };
+  // UI.2 modal behavior: lock background scroll, contain keyboard focus and restore it.
+  useEffect(() => {
+    if (!importDialogOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    importCloseButtonRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!importBusyRef.current) setImportDialogOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !importDialogRef.current) return;
+      const available = Array.from(importDialogRef.current.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      )).filter((node) => node.getClientRects().length > 0);
+      if (!available.length) { event.preventDefault(); return; }
+      const first = available[0];
+      const last = available[available.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !importDialogRef.current.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !importDialogRef.current.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      importLaunchButtonRef.current?.focus();
+    };
+  }, [importDialogOpen]);
+
+  const [apartmentStatusFilter, setApartmentStatusFilter] = useState('all');
+  const [apartmentNumberQuery, setApartmentNumberQuery] = useState('');
+  const [apartmentSectionFilter, setApartmentSectionFilter] = useState('');
+  const [apartmentFloorFilter, setApartmentFloorFilter] = useState('');
+
   const [
     receiveReadingsApartmentId,
     setReceiveReadingsApartmentId
@@ -924,6 +1057,8 @@ export default function AdminMonthlyReportPage() {
 
               apartment_number:
                 row.apartment_number,
+              apartment_section: row.apartment_section,
+              apartment_floor: row.apartment_floor,
 
               rows: [],
             };
@@ -946,6 +1081,35 @@ export default function AdminMonthlyReportPage() {
           b.apartment_number
         )
     );
+
+  // PR-10K.UI.3 summary-row quick filter: reset the other selectors to
+  // keep this shortcut's results aligned with the unfiltered summary count.
+  const applyCoverageQuickFilter = (status) => {
+    const next = apartmentStatusFilter === status ? 'all' : status;
+    setApartmentStatusFilter(next);
+    setApartmentNumberQuery('');
+    setApartmentSectionFilter('');
+    setApartmentFloorFilter('');
+    window.requestAnimationFrame(() => {
+      document.getElementById('mvx-monthly-apartment-details')?.scrollIntoView({
+        behavior: 'smooth', block: 'start'
+      });
+    });
+  };
+
+  const filteredApartmentSelection = filterMonthlyApartmentGroups(apartmentGroups, {
+    status: apartmentStatusFilter,
+    query: apartmentNumberQuery,
+    section: apartmentSectionFilter,
+    floor: apartmentFloorFilter,
+  });
+  const filteredApartmentGroups = filteredApartmentSelection.groups;
+  const filteredApartmentIds = new Set(filteredApartmentGroups.map(g => String(g.apartment_id)));
+  const filteredMissingApartments = missingApartments.filter(a => filteredApartmentIds.has(String(a.apartment_id)));
+  const availableSections = [...new Set(apartmentGroups.map(g => String(g.apartment_section ?? '').trim()).filter(Boolean))]
+    .sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
+  const availableFloors = [...new Set(apartmentGroups.map(g => String(g.apartment_floor ?? '').trim()).filter(Boolean))]
+    .sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
 
   const isLoading =
     currentWaterReportingPeriodLoading ||
@@ -2295,6 +2459,7 @@ export default function AdminMonthlyReportPage() {
 
         </div>
 
+        <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
         <button
           type="button"
           onClick={
@@ -2342,7 +2507,53 @@ export default function AdminMonthlyReportPage() {
           {text.downloadXlsx}
         </button>
 
+          <button
+            type="button"
+            ref={importLaunchButtonRef}
+            onClick={() => setImportDialogOpen(true)}
+            disabled={isLoading || Boolean(errorMessage) || !adminMonthlyReport || !period}
+            aria-haspopup="dialog"
+            style={{
+              padding:'10px 14px',border:'1px solid #2563eb',borderRadius:10,
+              background:'#fff',color:'#1d4ed8',fontSize:13,fontWeight:700,
+              cursor:isLoading || Boolean(errorMessage) || !adminMonthlyReport || !period ? 'not-allowed' : 'pointer',
+              opacity:isLoading || Boolean(errorMessage) || !adminMonthlyReport || !period ? 0.6 : 1,
+              whiteSpace:'nowrap'
+            }}
+          >{text.importData}</button>
+        </div>
+
       </div>
+
+      {importDialogOpen && !isLoading && !errorMessage && period && adminMonthlyReport && (
+        <div
+          style={{position:'fixed',inset:0,zIndex:11000,background:'rgba(15,23,42,0.65)',
+            display:'flex',justifyContent:'center',alignItems:'center',padding:'max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom))'}}
+        >
+          <section
+            ref={importDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={text.importData}
+            style={{width:'min(1100px,100%)',maxHeight:'92dvh',overflowY:'auto',overscrollBehavior:'contain',
+              background:'#fff',borderRadius:16,boxShadow:'0 24px 70px rgba(0,0,0,0.35)',padding:'clamp(12px,2.4vw,24px)'}}
+          >
+            <div style={{display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12}}>
+              <button type="button" ref={importCloseButtonRef}
+                onClick={closeImportDialog} disabled={importBusy}
+                style={{padding:'9px 14px',background:'#f8fafc',border:'1px solid #cbd5e1',borderRadius:9,cursor:importBusy ? 'not-allowed' : 'pointer',fontSize:13}}
+              >{text.closeImport} ×</button>
+            </div>
+            <ExternalWaterImportPreview
+              key={String(selectedPeriodId)}
+              language={language}
+              period={reportingPeriods.find(item => String(item.id) === String(selectedPeriodId)) || period}
+              registryReport={adminMonthlyReport}
+              onBusyChange={updateImportBusy}
+            />
+          </section>
+        </div>
+      )}
 
       {isLoading && (
 
@@ -2543,6 +2754,7 @@ export default function AdminMonthlyReportPage() {
 
           </section>
 
+
           <div
             style={{
               display: "grid",
@@ -2555,6 +2767,9 @@ export default function AdminMonthlyReportPage() {
 
             <SummaryGroupCard
               title={text.apartments}
+              onItemDoubleClick={applyCoverageQuickFilter}
+              activeFilter={apartmentStatusFilter}
+              activationHint={text.uiQuickFilterHint}
               primaryLabel={text.total}
               primaryValue={
                 summary.apartments_total
@@ -2562,24 +2777,29 @@ export default function AdminMonthlyReportPage() {
               items={[
                 {
                   label: text.apartmentsAny,
+                  filterStatus: "any",
                   value: submissionCoverage?.any ?? "—",
                 },
                 {
                   label: text.apartmentsSubmitted,
+                  filterStatus: "complete",
                   value: submissionCoverage?.complete ?? "—",
                 },
                 {
                   label: text.apartmentsPartial,
+                  filterStatus: "partial",
                   value: submissionCoverage?.partial ?? "—",
                   warning: (submissionCoverage?.partial ?? 0) > 0,
                 },
                 {
                   label: text.apartmentsNone,
+                  filterStatus: "none",
                   value: submissionCoverage?.none ?? "—",
                   warning: (submissionCoverage?.none ?? 0) > 0,
                 },
                 {
                   label: text.apartmentsMissing,
+                  filterStatus: "missing",
                   value: submissionCoverage?.withMissing ?? "—",
                   warning: (submissionCoverage?.withMissing ?? 0) > 0,
                 },
@@ -2644,6 +2864,83 @@ export default function AdminMonthlyReportPage() {
 
           </div>
 
+          {/* UI.3: show selection even while apartment filters are collapsed. */}
+          {apartmentStatusFilter !== 'all' && (
+            <div role="status" style={{display:'flex',gap:12,alignItems:'center',flexWrap:'wrap',
+              padding:'10px 14px',border:'1px solid #93c5fd',borderRadius:10,
+              background:'#eff6ff',color:'#1e40af',fontSize:13,marginBottom:14}}>
+              <strong>{text.uiQuickFilterActive}:</strong>
+              <span>{({any:text.apartmentsAny,complete:text.apartmentsSubmitted,
+                partial:text.apartmentsPartial,none:text.apartmentsNone,
+                missing:text.apartmentsMissing,attention:text.uiFilterAttention})[apartmentStatusFilter]}</span>
+              <span>{text.uiFilterResult(filteredApartmentGroups.length, apartmentGroups.length)}</span>
+              <button type="button" onClick={() => {
+                setApartmentStatusFilter('all');setApartmentNumberQuery('');
+                setApartmentSectionFilter('');setApartmentFloorFilter('');
+              }} style={{padding:'6px 10px',border:'1px solid #93c5fd',borderRadius:8,
+                background:'#fff',color:'#1d4ed8',cursor:'pointer',fontSize:12}}>
+                {text.uiFilterClear}
+              </button>
+            </div>
+          )}
+
+          {/* PR-10K.UI.1 — client-side view filters; report summary and XLSX remain unfiltered. */}
+          <section style={{padding:18, border:'1px solid #e5e7eb', borderRadius:16, background:'#fff', marginBottom:18}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap',marginBottom:filterPanelExpanded ? 12 : 0}}>
+              <h2 style={{fontSize:18,margin:0}}>{text.uiFilterTitle}</h2>
+              <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+                <span style={{color:'#475569',fontSize:13}}>{text.uiFilterResult(filteredApartmentGroups.length, apartmentGroups.length)}</span>
+                <button type="button" aria-expanded={filterPanelExpanded} aria-controls="mvx-monthly-apartment-filter-fields"
+                  onClick={() => setFilterPanelExpanded(value => !value)}
+                  style={{padding:'8px 10px',border:'1px solid #cbd5e1',borderRadius:8,background:'#fff',cursor:'pointer'}}>
+                  {filterPanelExpanded ? text.uiAttentionCollapse : text.uiAttentionExpand}
+                </button>
+              </div>
+            </div>
+            {filterPanelExpanded && <div id="mvx-monthly-apartment-filter-fields">
+            <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:12}}>
+              <label style={{display:'grid',gap:5,fontSize:13}}>
+                <span>{text.uiFilterStatus}</span>
+                <select aria-label={text.uiFilterStatus} value={apartmentStatusFilter} onChange={e=>setApartmentStatusFilter(e.target.value)} style={{padding:9,border:'1px solid #cbd5e1',borderRadius:8}}>
+                  {[
+                    ['all',text.uiFilterAll],['complete',text.uiFilterComplete],
+                    ['partial',text.uiFilterPartial],['none',text.uiFilterNone],
+                    ['any',text.uiFilterAny],['missing',text.uiFilterMissing],['attention',text.uiFilterAttention]
+                  ].map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              <label style={{display:'grid',gap:5,fontSize:13}}>
+                <span>{text.uiFilterQuery}</span>
+                <input aria-label={text.uiFilterQuery} type="text" placeholder={text.uiFilterQueryHint}
+                  value={apartmentNumberQuery} onChange={e=>setApartmentNumberQuery(e.target.value)}
+                  style={{padding:9,border:'1px solid #cbd5e1',borderRadius:8,minWidth:0}} />
+              </label>
+              <label style={{display:'grid',gap:5,fontSize:13}}>
+                <span>{text.uiFilterSection}</span>
+                <select aria-label={text.uiFilterSection} value={apartmentSectionFilter} onChange={e=>setApartmentSectionFilter(e.target.value)}
+                  style={{padding:9,border:'1px solid #cbd5e1',borderRadius:8}}>
+                  <option value="">{text.uiFilterAnySection}</option>
+                  {availableSections.map(v=><option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+              <label style={{display:'grid',gap:5,fontSize:13}}>
+                <span>{text.uiFilterFloor}</span>
+                <select aria-label={text.uiFilterFloor} value={apartmentFloorFilter} onChange={e=>setApartmentFloorFilter(e.target.value)}
+                  style={{padding:9,border:'1px solid #cbd5e1',borderRadius:8}}>
+                  <option value="">{text.uiFilterAnyFloor}</option>
+                  {availableFloors.map(v=><option key={v} value={v}>{v}</option>)}
+                </select>
+              </label>
+            </div>
+            {!filteredApartmentSelection.valid && <p role="alert" style={{color:'#b91c1c',fontSize:13}}>{text.uiFilterInvalid}</p>}
+            <button type="button" onClick={()=>{
+              setApartmentStatusFilter('all');setApartmentNumberQuery('');setApartmentSectionFilter('');setApartmentFloorFilter('');
+            }} style={{marginTop:12,padding:'8px 12px',border:'1px solid #cbd5e1',borderRadius:8,background:'#f8fafc',cursor:'pointer'}}>
+              {text.uiFilterClear}
+            </button>
+            </div>}
+          </section>
+
           <section
             style={{
               padding: 18,
@@ -2701,12 +2998,12 @@ export default function AdminMonthlyReportPage() {
                   padding: "5px 9px",
                   borderRadius: 999,
                   background:
-                    missingApartments
+                    filteredMissingApartments
                       .length > 0
                       ? "#ffedd5"
                       : "#dcfce7",
                   color:
-                    missingApartments
+                    filteredMissingApartments
                       .length > 0
                       ? "#9a3412"
                       : "#166534",
@@ -2716,13 +3013,19 @@ export default function AdminMonthlyReportPage() {
                 }}
               >
                 {
-                  missingApartments.length
+                  filteredMissingApartments.length
                 }
               </span>
+              <button type="button" aria-expanded={attentionPanelExpanded}
+                onClick={()=>setAttentionPanelExpanded(value=>!value)}
+                style={{padding:'8px 10px',border:'1px solid #cbd5e1',borderRadius:8,background:'#fff',cursor:'pointer'}}>
+                {attentionPanelExpanded ? text.uiAttentionCollapse : text.uiAttentionExpand}
+              </button>
 
             </div>
 
-            {missingApartments.length ===
+            {attentionPanelExpanded && (<>
+            {filteredMissingApartments.length ===
             0 ? (
 
               <div
@@ -2745,7 +3048,7 @@ export default function AdminMonthlyReportPage() {
                 }}
               >
 
-                {missingApartments.map(
+                {filteredMissingApartments.map(
                   (apartment) => {
 
                     const apartmentId =
@@ -3647,10 +3950,12 @@ export default function AdminMonthlyReportPage() {
               </div>
 
             )}
+            </>)}
 
           </section>
 
           <section
+            id="mvx-monthly-apartment-details"
             style={{
               marginTop: 20,
               padding: 18,
@@ -3712,7 +4017,7 @@ export default function AdminMonthlyReportPage() {
               </span>
             </div>
 
-            {apartmentGroups.length ===
+            {filteredApartmentGroups.length ===
             0 ? (
 
               <div
@@ -3722,7 +4027,7 @@ export default function AdminMonthlyReportPage() {
                   fontSize: 14,
                 }}
               >
-                {text.noActiveWaterMeters}
+                {apartmentGroups.length === 0 ? text.noActiveWaterMeters : text.uiFilterNoMatches}
               </div>
 
             ) : (
@@ -3734,7 +4039,7 @@ export default function AdminMonthlyReportPage() {
                 }}
               >
 
-                {apartmentGroups.map(
+                {filteredApartmentGroups.map(
                   (
                     apartmentGroup
                   ) => (
@@ -3822,6 +4127,10 @@ function SummaryGroupCard({
   primaryLabel = "Total",
   primaryValue,
   items = [],
+  onItemDoubleClick = null,
+  activeFilter = null,
+  activationHint = '',
+
 }) {
 
   return (
@@ -3910,6 +4219,18 @@ function SummaryGroupCard({
 
             <div
               key={item.label}
+              role={item.filterStatus && onItemDoubleClick ? 'button' : undefined}
+              tabIndex={item.filterStatus && onItemDoubleClick ? 0 : undefined}
+              aria-pressed={item.filterStatus && onItemDoubleClick ? item.filterStatus === activeFilter : undefined}
+              title={item.filterStatus && onItemDoubleClick ? activationHint : undefined}
+              onDoubleClick={item.filterStatus && onItemDoubleClick
+                ? () => onItemDoubleClick(item.filterStatus) : undefined}
+              onKeyDown={item.filterStatus && onItemDoubleClick ? (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onItemDoubleClick(item.filterStatus);
+                }
+              } : undefined}
               style={{
                 display: "flex",
                 justifyContent:
@@ -3924,10 +4245,12 @@ function SummaryGroupCard({
                   item.warning
                     ? 8
                     : 0,
-                background:
-                  item.warning
-                    ? "#fff7ed"
-                    : "transparent",
+                background: item.filterStatus === activeFilter && onItemDoubleClick
+                  ? '#dbeafe' : item.warning ? "#fff7ed" : "transparent",
+                boxShadow: item.filterStatus === activeFilter && onItemDoubleClick
+                  ? 'inset 0 0 0 2px #2563eb' : 'none',
+                cursor: item.filterStatus && onItemDoubleClick ? 'pointer' : 'default',
+                userSelect: item.filterStatus && onItemDoubleClick ? 'none' : 'auto',
               }}
             >
 

@@ -21,6 +21,7 @@ const LOCALE_MAP = {
 };
 
 import { localizeMeterLocation } from "../utils/meterLocation";
+import { matchesWaterHistorySearch } from "../utils/waterReadingHistorySearch.mjs";
 
 const TEXT = {
   lv: {
@@ -31,7 +32,7 @@ const TEXT = {
     activeRecords: "Aktīvie",
     supersededRecords: "Aizstātie",
     adminReceived: "Administrācijas saņemtie",
-    searchPlaceholder: "Meklēt pēc dzīvokļa, sērijas numura vai lietotāja...",
+    searchPlaceholder: "Dzīvokļa nr. (precīzi), vai teksts; sn: numuram",
     allPeriods: "Visi periodi",
     allWaterTypes: "Visi ūdens veidi",
     coldWater: "Aukstais ūdens",
@@ -90,7 +91,7 @@ const TEXT = {
     activeRecords: "Active",
     supersededRecords: "Superseded",
     adminReceived: "Admin received",
-    searchPlaceholder: "Search apartment, serial, user...",
+    searchPlaceholder: "Exact apartment no., or text; sn: for serial",
     allPeriods: "All periods",
     allWaterTypes: "All water types",
     coldWater: "Cold water",
@@ -149,7 +150,7 @@ const TEXT = {
     activeRecords: "Активные",
     supersededRecords: "Заменённые",
     adminReceived: "Получено администрацией",
-    searchPlaceholder: "Поиск по квартире, серийному номеру или пользователю...",
+    searchPlaceholder: "Номер квартиры (точно), текст; sn: для серии",
     allPeriods: "Все периоды",
     allWaterTypes: "Все типы воды",
     coldWater: "Холодная вода",
@@ -361,38 +362,10 @@ export default function WaterReadingsPage() {
         normalizedRows.filter(
           (row) => {
 
-            const search =
-              filter.search
-                .trim()
-                .toLowerCase();
-
-            if (search) {
-
-              const searchable =
-                [
-                  row.apartment_number,
-                  row.serial_number,
-                  row.riser_code,
-                  row.local_label,
-                  row.submitted_by_name,
-                  row.source_note,
-                  row.correction_reason,
-                ]
-                  .map(
-                    (value) =>
-                      String(
-                        value || ""
-                      ).toLowerCase()
-                  )
-                  .join(" ");
-
-              if (
-                !searchable.includes(
-                  search
-                )
-              ) {
-                return false;
-              }
+            // Numeric input is an exact apartment number; unlike a substring
+            // match, "21" never returns apartments 121 or 210.
+            if (!matchesWaterHistorySearch(row, filter.search)) {
+              return false;
             }
 
             if (

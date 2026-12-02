@@ -1,3 +1,4 @@
+import {registerProdExternalImportRoutes} from './src/utils/externalWaterImportProdRoutes.mjs';
 export default {
   async fetch(request, env, ctx) {
     return await App.handle(request, env);
@@ -25113,6 +25114,8 @@ Router.register(
         SELECT
           a.id AS apartment_id,
           a.number AS apartment_number,
+          a.section AS apartment_section,
+          a.floor AS apartment_floor,
 
           wm.id AS meter_id,
           wm.type,
@@ -30184,3 +30187,6 @@ Router.register(
     };
   }
 );
+
+// PR-10K PROD R8: all four endpoints are gated OFF by default.
+registerProdExternalImportRoutes({Router,Auth});
