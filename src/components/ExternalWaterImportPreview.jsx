@@ -3,7 +3,7 @@
  * Prepare writes audit metadata only. TEST Commit requires separate runtime authorization; arbitrary reviewed subset up to 500.
  * React remounts on reporting-period change (key=period.id).
  */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../services/api';
 import {ADMIN_REVIEW_PATH,buildReadOnlyAdminReviewRequest,safeAdministratorReviewResponse} from '../utils/externalWaterImportAdminReviewClient.mjs';
 import {toggleReadOnlySelection,summarizeUnsubmittedSelection,buildExplicitApprovalRequestOffline} from '../utils/externalWaterImportCommitApprovalDraft.mjs';
@@ -15,7 +15,7 @@ import { buildReadOnlyRegistryMatch } from '../utils/externalWaterRegistryPrevie
 
 const I18N = {
   lv: {
-    title: 'Ārējo ūdens skaitītāju rādījumu priekšskatījums', choose: 'Izvēlēties Excel failu',
+    title: 'Datu imports', choose: 'Izvēlēties Excel failu',
     warning: 'Priekšskatījums un salīdzināšana ar MVX. Ierakstīšanai vajadzīga atsevišķa TEST atļauja.',
     period: 'Izvēlētais pārskata periods', file: 'Izvēlētais fails', inspecting: 'Notiek faila pārbaude…',
     blocks: 'Dzīvokļu bloki', valid: 'Pareiza formāta rādījumi', blanks: 'Tukšās pozīcijas', invalid: 'Nederīgs formāts',
@@ -32,7 +32,7 @@ const I18N = {
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'MVX rādījums jau ir', matchSame:'Vienāda vērtība MVX', matchPolicy:'Atbilst, jāapstiprina importa noteikumi',
   },
   en: {
-    title: 'External water readings — local preview', choose: 'Choose Excel file',
+    title: 'Import data', choose: 'Choose Excel file',
     warning: 'Preview and matching with MVX. Writing is TEST-only and requires separate temporary authorization.',
     period: 'Selected reporting period', file: 'Selected file', inspecting: 'Checking file…',
     blocks: 'Apartment blocks', valid: 'Valid-format readings', blanks: 'Blank slots', invalid: 'Invalid format',
@@ -49,7 +49,7 @@ const I18N = {
     matchSourceHold:'Excel HOLD', matchMvxHold:'MVX HOLD', matchExists:'Already in MVX', matchSame:'Same value in MVX', matchPolicy:'Matched, import policy review needed',
   },
   ru: {
-    title: 'Внешние показания воды — локальный просмотр', choose: 'Выбрать Excel-файл',
+    title: 'Импорт данных', choose: 'Выбрать Excel-файл',
     warning: 'Предпросмотр и сопоставление. Запись возможна только после отдельного разрешения TEST-пилота двух показаний.',
     period: 'Выбранный отчётный период', file: 'Выбранный файл', inspecting: 'Проверка файла…',
     blocks: 'Квартирных блоков', valid: 'Показаний корректного формата', blanks: 'Пустых позиций', invalid: 'Некорректный формат',
@@ -74,7 +74,7 @@ const displayError = err => {
 };
 const tableCell = {padding:'7px 9px',borderBottom:'1px solid #e5e7eb',textAlign:'left',fontSize:12,verticalAlign:'top'};
 
-export default function ExternalWaterImportPreview({language='lv', period, registryReport=null}) {
+export default function ExternalWaterImportPreview({language='lv', period, registryReport=null, onBusyChange=null}) {
   const t = I18N[language] ?? I18N.en;
   const inputRef = useRef(null);
   const [busy, setBusy] = useState(false);
@@ -94,6 +94,8 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
   const [error, setError] = useState('');
   const [showDetails, setShowDetails] = useState(false);
   const [onlyHold, setOnlyHold] = useState(true);
+  // Prevent the caller from closing this dialog during file parsing or D1 requests.
+  useEffect(() => { onBusyChange?.(busy || serverBusy); }, [busy, serverBusy, onBusyChange]);
   const clear = () => {
     setPreview(null); setParsedSource(null); setError(''); setShowDetails(false); setOnlyHold(true); setSelectedName('');
     serverGeneration.current++;
@@ -181,6 +183,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
     if(window.prompt(`${t.pilotHint}\n${selectionDraft.selected_count} / ${selectionDraft.candidate_count} · ${adminReview.reading_date} · ${selectionDraft.total_consumption_m3} m³`) !== `COMMIT TEST ${selectionDraft.selected_count}`) return;
     if(!window.confirm(`${t.pilotCommit}\n${selectionDraft.selected_count} / ${selectionDraft.candidate_count} · ${adminReview.reading_date} · ${selectionDraft.total_consumption_m3} m³`)) return;
     const generation=serverGeneration.current;
+    onBusyChange?.(true);
     setServerBusy(true);setServerError('');
     try {
       const payload=buildExplicitApprovalRequestOffline({review:adminReview,ordinals:selectedOrdinals,source:serverRequest,confirmed:true});

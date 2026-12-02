@@ -10,7 +10,9 @@ import { selectDefaultMonthlyReportPeriod } from "../utils/selectMonthlyReportPe
 import { filterMonthlyApartmentGroups } from "../utils/adminMonthlyReportFilters.mjs"; // PR-10K.UI.1 monthly report UI
 import {
   useEffect,
+  useCallback,
   useMemo,
+  useRef,
   useState,
 } from "react";
 
@@ -53,6 +55,8 @@ const TEXT = {
       "Water meter collection status and monthly consumption summary.",
     downloadXlsx:
       "Download XLSX",
+    importData: "Import data",
+    closeImport: "Close import",
     loadingMonthlyReport:
       "Loading monthly report...",
     reportingPeriod:
@@ -277,6 +281,8 @@ const TEXT = {
       "Ūdens skaitītāju rādījumu apkopošanas statuss un mēneša patēriņa kopsavilkums.",
     downloadXlsx:
       "Lejupielādēt XLSX",
+    importData: "Datu imports",
+    closeImport: "Aizvērt importu",
     loadingMonthlyReport:
       "Notiek mēneša pārskata ielāde...",
     reportingPeriod:
@@ -501,6 +507,8 @@ const TEXT = {
       "Статус сбора показаний водомеров и сводка месячного потребления.",
     downloadXlsx:
       "Скачать XLSX",
+    importData: "Импорт данных",
+    closeImport: "Закрыть импорт",
     loadingMonthlyReport:
       "Загрузка ежемесячного отчёта...",
     reportingPeriod:
@@ -756,7 +764,55 @@ export default function AdminMonthlyReportPage() {
     setExpandedAttentionApartments
   ] = useState({});
 
-  const [attentionPanelExpanded, setAttentionPanelExpanded] = useState(true);
+  const [attentionPanelExpanded, setAttentionPanelExpanded] = useState(false);
+  const [filterPanelExpanded, setFilterPanelExpanded] = useState(false);
+  // PR-10K.UI.2 isolated import dialog: mounted on demand, not inline.
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const importCloseButtonRef = useRef(null);
+  const importLaunchButtonRef = useRef(null);
+  const importDialogRef = useRef(null);
+  const importBusyRef = useRef(false);
+  const [importBusy, setImportBusy] = useState(false);
+  const updateImportBusy = useCallback((value) => {
+    importBusyRef.current = Boolean(value);
+    setImportBusy(Boolean(value));
+  }, []);
+  const closeImportDialog = () => {
+    if (!importBusyRef.current) setImportDialogOpen(false);
+  };
+  // UI.2 modal behavior: lock background scroll, contain keyboard focus and restore it.
+  useEffect(() => {
+    if (!importDialogOpen) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    importCloseButtonRef.current?.focus();
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (!importBusyRef.current) setImportDialogOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !importDialogRef.current) return;
+      const available = Array.from(importDialogRef.current.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      )).filter((node) => node.getClientRects().length > 0);
+      if (!available.length) { event.preventDefault(); return; }
+      const first = available[0];
+      const last = available[available.length - 1];
+      if (event.shiftKey && (document.activeElement === first || !importDialogRef.current.contains(document.activeElement))) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !importDialogRef.current.contains(document.activeElement))) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      importLaunchButtonRef.current?.focus();
+    };
+  }, [importDialogOpen]);
+
   const [apartmentStatusFilter, setApartmentStatusFilter] = useState('all');
   const [apartmentNumberQuery, setApartmentNumberQuery] = useState('');
   const [apartmentSectionFilter, setApartmentSectionFilter] = useState('');
@@ -2318,6 +2374,7 @@ export default function AdminMonthlyReportPage() {
 
         </div>
 
+        <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
         <button
           type="button"
           onClick={
@@ -2365,7 +2422,53 @@ export default function AdminMonthlyReportPage() {
           {text.downloadXlsx}
         </button>
 
+          <button
+            type="button"
+            ref={importLaunchButtonRef}
+            onClick={() => setImportDialogOpen(true)}
+            disabled={isLoading || Boolean(errorMessage) || !adminMonthlyReport || !period}
+            aria-haspopup="dialog"
+            style={{
+              padding:'10px 14px',border:'1px solid #2563eb',borderRadius:10,
+              background:'#fff',color:'#1d4ed8',fontSize:13,fontWeight:700,
+              cursor:isLoading || Boolean(errorMessage) || !adminMonthlyReport || !period ? 'not-allowed' : 'pointer',
+              opacity:isLoading || Boolean(errorMessage) || !adminMonthlyReport || !period ? 0.6 : 1,
+              whiteSpace:'nowrap'
+            }}
+          >{text.importData}</button>
+        </div>
+
       </div>
+
+      {importDialogOpen && !isLoading && !errorMessage && period && adminMonthlyReport && (
+        <div
+          style={{position:'fixed',inset:0,zIndex:11000,background:'rgba(15,23,42,0.65)',
+            display:'flex',justifyContent:'center',alignItems:'center',padding:'max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom))'}}
+        >
+          <section
+            ref={importDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={text.importData}
+            style={{width:'min(1100px,100%)',maxHeight:'92dvh',overflowY:'auto',overscrollBehavior:'contain',
+              background:'#fff',borderRadius:16,boxShadow:'0 24px 70px rgba(0,0,0,0.35)',padding:'clamp(12px,2.4vw,24px)'}}
+          >
+            <div style={{display:'flex',justifyContent:'flex-end',alignItems:'center',gap:12}}>
+              <button type="button" ref={importCloseButtonRef}
+                onClick={closeImportDialog} disabled={importBusy}
+                style={{padding:'9px 14px',background:'#f8fafc',border:'1px solid #cbd5e1',borderRadius:9,cursor:importBusy ? 'not-allowed' : 'pointer',fontSize:13}}
+              >{text.closeImport} ×</button>
+            </div>
+            <ExternalWaterImportPreview
+              key={String(selectedPeriodId)}
+              language={language}
+              period={reportingPeriods.find(item => String(item.id) === String(selectedPeriodId)) || period}
+              registryReport={adminMonthlyReport}
+              onBusyChange={updateImportBusy}
+            />
+          </section>
+        </div>
+      )}
 
       {isLoading && (
 
@@ -2567,16 +2670,6 @@ export default function AdminMonthlyReportPage() {
           </section>
 
 
-      {!isLoading && !errorMessage && (
-        <ExternalWaterImportPreview
-          key={String(selectedPeriodId)}
-          language={language}
-          period={reportingPeriods.find(
-            (item) => String(item.id) === String(selectedPeriodId)
-          ) || null}
-        registryReport={adminMonthlyReport}
-          />
-      )}
 
           <div
             style={{
@@ -2681,10 +2774,18 @@ export default function AdminMonthlyReportPage() {
 
           {/* PR-10K.UI.1 — client-side view filters; report summary and XLSX remain unfiltered. */}
           <section style={{padding:18, border:'1px solid #e5e7eb', borderRadius:16, background:'#fff', marginBottom:18}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap',marginBottom:12}}>
+            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:12,flexWrap:'wrap',marginBottom:filterPanelExpanded ? 12 : 0}}>
               <h2 style={{fontSize:18,margin:0}}>{text.uiFilterTitle}</h2>
-              <span style={{color:'#475569',fontSize:13}}>{text.uiFilterResult(filteredApartmentGroups.length, apartmentGroups.length)}</span>
+              <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+                <span style={{color:'#475569',fontSize:13}}>{text.uiFilterResult(filteredApartmentGroups.length, apartmentGroups.length)}</span>
+                <button type="button" aria-expanded={filterPanelExpanded} aria-controls="mvx-monthly-apartment-filter-fields"
+                  onClick={() => setFilterPanelExpanded(value => !value)}
+                  style={{padding:'8px 10px',border:'1px solid #cbd5e1',borderRadius:8,background:'#fff',cursor:'pointer'}}>
+                  {filterPanelExpanded ? text.uiAttentionCollapse : text.uiAttentionExpand}
+                </button>
+              </div>
             </div>
+            {filterPanelExpanded && <div id="mvx-monthly-apartment-filter-fields">
             <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(170px,1fr))',gap:12}}>
               <label style={{display:'grid',gap:5,fontSize:13}}>
                 <span>{text.uiFilterStatus}</span>
@@ -2725,6 +2826,7 @@ export default function AdminMonthlyReportPage() {
             }} style={{marginTop:12,padding:'8px 12px',border:'1px solid #cbd5e1',borderRadius:8,background:'#f8fafc',cursor:'pointer'}}>
               {text.uiFilterClear}
             </button>
+            </div>}
           </section>
 
           <section
