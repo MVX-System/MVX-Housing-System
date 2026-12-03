@@ -3,6 +3,7 @@
  * Explicitly separate from public/resident water routes.
  */
 import { assessServerRow } from './externalWaterImportPolicy.mjs';
+import {auditFormulaSerialIdentity} from './externalWaterFormulaIdentityAudit.mjs';
 import { handleExternalWaterImportCommit } from './externalWaterImportCommitRoute.mjs';
 
 export const B5C_TEST_API_HOST = 'mvx-housing-api-test.mvx-system.workers.dev';
@@ -170,7 +171,7 @@ export async function handleExternalPreview(ctx,Auth){
     let data;
     try{data=classifyServerPreview({input,period,meters:mr.results||[],readings:rr.results||[]});}
     catch{return {ok:false,error:'source_validation_failed'};}
-    return {ok:true,...data};
+    return {ok:true,...data,formulaIdentityReview:auditFormulaSerialIdentity({sourceRows:input.rows,meters:mr.results||[]})};
   }catch{return {ok:false,error:'authority_unavailable'};}
 }
 /** PR-10K.8B5E.13E.13 — TEST pilot route wiring only.
