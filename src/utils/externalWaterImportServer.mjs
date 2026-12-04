@@ -3,6 +3,7 @@
  * Explicitly separate from public/resident water routes.
  */
 import { assessServerRow } from './externalWaterImportPolicy.mjs';
+import { handleIndependentSourceProof } from './externalWaterSourceProof.mjs';
 import {auditFormulaSerialIdentity} from './externalWaterFormulaIdentityAudit.mjs';
 import { handleExternalWaterImportCommit } from './externalWaterImportCommitRoute.mjs';
 
@@ -189,5 +190,6 @@ export async function handleExternalCommit(ctx,Auth){
 }
 export function registerExternalWaterImportRoutes({Router,Auth}){
   Router.register('POST','/api/admin/external-water-import/preview',ctx=>handleExternalPreview(ctx,Auth));
+  Router.register('POST','/api/admin/external-water-import/source-proof',ctx=>handleIndependentSourceProof(ctx,Auth));
   Router.register('POST','/api/admin/external-water-import/commit',ctx=>handleExternalCommit(ctx,Auth));
 }

@@ -10,6 +10,7 @@ import {toggleReadOnlySelection,summarizeUnsubmittedSelection,buildExplicitAppro
 import { sha256OfXlsxBuffer,buildB5E5ServerRequest,safeServerPreviewCounts,safePreparedBatch,SERVER_PREVIEW_PATH,SERVER_PREPARE_PATH } from '../utils/externalWaterServerReviewRequest.mjs';
 import { parseExternalWaterWorksheet } from '../utils/externalWaterXlsxParser.mjs';
 import { readRawExternalWaterWorksheet } from '../utils/externalWaterRawOOXML.mjs';
+import {buildIndependentProofRequest,validateIndependentProofResponse} from '../utils/externalWaterSourceProofClient.mjs';
 import { assertFilePeriod, buildSourceOnlyPreview, PREVIEW_STATES } from '../utils/externalWaterImportPreviewModel.mjs';
 import { buildReadOnlyRegistryMatch } from '../utils/externalWaterRegistryPreview.mjs';
 
@@ -77,6 +78,8 @@ const tableCell = {padding:'7px 9px',borderBottom:'1px solid #e5e7eb',textAlign:
 export default function ExternalWaterImportPreview({language='lv', period, registryReport=null, onBusyChange=null}) {
   const t = I18N[language] ?? I18N.en;
   const inputRef = useRef(null);
+  const sourceBytesRef = useRef(null);
+  const [sourceProofPassed,setSourceProofPassed]=useState(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
   const [parsedSource, setParsedSource] = useState(null);
@@ -99,6 +102,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
   const clear = () => {
     setPreview(null); setParsedSource(null); setError(''); setShowDetails(false); setOnlyHold(true); setSelectedName('');
     serverGeneration.current++;
+    sourceBytesRef.current=null;setSourceProofPassed(false);
     setServerRequest(null); setServerResult(null); setPreparedResult(null); setAdminReview(null); setSelectedOrdinals([]); setSelectionDraft(null); setPilotCommitResult(null); setServerBusy(false); setServerError('');
     if (inputRef.current) inputRef.current.value = '';
   };
@@ -122,7 +126,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
       setParsedSource(parsed);
       // Never send the real resident-source Excel to TEST; only explicitly named synthetic fixtures.
       if(period?.status==='closed' && /^MVX-TEST-[^/\\]*\.xlsx$/i.test(file.name))
-        setServerRequest(buildB5E5ServerRequest(parsed,period,sha));
+        {sourceBytesRef.current=buffer;setServerRequest(buildB5E5ServerRequest(parsed,period,sha));}
     } catch (err) {
       setError(displayError(err));
     } finally {
@@ -136,10 +140,14 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
     setServerResult(null);setPreparedResult(null);setAdminReview(null);setSelectedOrdinals([]);setSelectionDraft(null);setServerError('');setServerBusy(true);
     try{
       // The same authenticated API client already used by Monthly Report.
+      const proofPayload=await buildIndependentProofRequest({buffer:sourceBytesRef.current,serverRequest,hostname:window.location.hostname});
+      const proofResponse=await api('/api/admin/external-water-import/source-proof',{method:'POST',body:JSON.stringify(proofPayload)});
+      validateIndependentProofResponse(proofResponse);
+      if(generation!==serverGeneration.current)return;
       const response=await api(SERVER_PREVIEW_PATH,{method:'POST',body:JSON.stringify(serverRequest)});
       if(response?.error || response?.ok!==true)throw new Error('SERVER_PREVIEW_REJECTED');
       const counts=safeServerPreviewCounts(response);
-      if(generation===serverGeneration.current)setServerResult(counts);
+      if(generation===serverGeneration.current){setServerResult(counts);setSourceProofPassed(true);}
     }catch{if(generation===serverGeneration.current)setServerError('SERVER_PREVIEW_UNAVAILABLE');}
     finally{if(generation===serverGeneration.current)setServerBusy(false);}
   };
@@ -245,6 +253,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
           style={{marginRight:8,padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.serverCheck}</button>
         <button type="button" onClick={prepareAuditOnly} disabled={serverBusy || !serverResult || !!preparedResult || serverResult.MATCHED_PENDING_POLICY===0}
           style={{padding:'7px 11px',border:'1px solid #94a3b8',borderRadius:8,background:'#fff'}}>{t.serverPrepare}</button>
+        {sourceProofPassed && <p role="status" style={{fontSize:12,color:"#166534"}}>TEST XLSX: server SHA-256 + independent OOXML parsing + browser row comparison PASS. External workbook references remain unverified; HOLD unchanged.</p>}
         {serverResult && <div role="status" style={{marginTop:8,fontSize:12}}>{t.serverResult}: {Object.entries(serverResult).map(([k,v])=>`${k}: ${v}`).join(' · ')}</div>}
         {preparedResult && <p role="status" style={{fontSize:12}}>{preparedResult.prepared ? `${t.serverPrepared}: ${preparedResult.candidate_count}` : t.serverNoCandidate}</p>}
         {preparedResult?.prepared && <div style={{marginTop:10}}>
