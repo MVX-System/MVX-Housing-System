@@ -5,6 +5,7 @@
  */
 import { B5C_TEST_API_HOST, parsePreviewRequest } from './externalWaterImportServer.mjs';
 import { buildServerPreparePlan, executeServerPreparePlan } from './externalWaterImportPrepareBatch.mjs';
+import {verifyPrepareSourceBinding} from './externalWaterSourceBinding.mjs';
 
 const LIMIT=512*1024;
 function testHost(ctx){try{return new URL(ctx.request.url).hostname===B5C_TEST_API_HOST;}catch{return false;}}
@@ -30,13 +31,25 @@ export async function handleExternalPrepare(ctx,Auth){
   const actorId=Number(admin.user_id);
   if(!Number.isSafeInteger(actorId)||actorId<=0)return {ok:false,error:'verified_admin_identity_missing'};
   if(!ctx.env?.DB?.prepare||!ctx.env?.DB?.batch)return {ok:false,error:'authority_unavailable'};
-  let input;
-  try{input=parsePreviewRequest(await limitedJson(ctx.request));}
+  let input,sourceBindingToken;
+  try{
+    const raw=await limitedJson(ctx.request);
+    if(!raw||typeof raw.source_binding_token!=='string'||raw.source_binding_token.length>2400)
+      throw new Error('SOURCE_BINDING_REQUIRED');
+    sourceBindingToken=raw.source_binding_token;
+    input=parsePreviewRequest(raw);
+  }
   catch{return {ok:false,error:'invalid_request'};}
   try{
     const db=ctx.env.DB;
     const period=await db.prepare('SELECT id, period_year, period_month, status FROM water_reporting_periods WHERE id=? LIMIT 1').bind(input.period_id).first();
     if(!period||period.status!=='closed')return {ok:false,error:'period_not_closed'};
+    // R22 hard requirement: a matching server-signed original XLSX is necessary.
+    // No attested reporting-month content exists yet; intentionally fail before D1.batch.
+    try{
+      await verifyPrepareSourceBinding({secret:ctx.env?.EXTERNAL_WATER_SOURCE_BINDING_SECRET,
+        token:sourceBindingToken,actorId,period,input});
+    }catch{return {ok:false,error:'source_binding_or_period_unverified',writeAuthorized:false,commitAvailable:false};}
     const ym=`${period.period_year}-${String(period.period_month).padStart(2,'0')}`;
     const py=Number(period.period_month)===1?Number(period.period_year)-1:Number(period.period_year);
     const pm=Number(period.period_month)===1?12:Number(period.period_month)-1;

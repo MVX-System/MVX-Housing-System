@@ -156,6 +156,12 @@ export function guardedGeneralCommitBatch({request,plan,period,statements,dbSnap
     guard(`SELECT COUNT(*)=1 FROM water_reporting_periods
       WHERE id=? AND period_year=? AND period_month=? AND status='closed'`,
       id,period.period_year,period.period_month),
+    // Existing/legacy prepared batches cannot be committed without a D1 attestation event.
+    // R22 intentionally creates no such event: true authorization remains future work.
+    guard(`SELECT COUNT(*)=1 FROM water_external_import_events e
+      JOIN water_external_import_batches b ON e.batch_id=b.batch_id
+      WHERE e.batch_id=? AND e.event_kind='SOURCE_BINDING_VERIFIED'
+      AND e.actor_user_id=b.initiated_by`,batchId),
     countGuard('SELECT COUNT(*) FROM water_meter_readings',dbSnapshot.total_readings),
     countGuard(monthReadingCountSql,dbSnapshot.month_readings,ym),
     countGuard(periodReadingCountSql,dbSnapshot.period_readings,id),
@@ -188,6 +194,8 @@ export async function handleExternalWaterImportCommit(ctx,Auth){
   if(!isTest(ctx))return {ok:false,error:'test_api_only',writeAuthorized:false};
   if(ctx.env?.EXTERNAL_WATER_IMPORT_COMMIT_ENABLED!=='true')
     return {ok:false,error:'external_import_commit_not_enabled',writeAuthorized:false};
+  if(ctx.env?.EXTERNAL_WATER_SOURCE_BINDING_COMMIT_ENABLED!=='true')
+    return {ok:false,error:'source_binding_commit_not_enabled',writeAuthorized:false};
   const admin=await Auth.requireAdmin(ctx);
   if(!admin)return {ok:false,error:'forbidden',writeAuthorized:false};
   const actorId=Number(admin.user_id);

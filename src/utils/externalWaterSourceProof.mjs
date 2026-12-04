@@ -5,6 +5,7 @@
  */
 import {readRawExternalWaterWorksheet} from './externalWaterServerOOXML.mjs';
 import {parseExternalWaterWorksheet} from './externalWaterXlsxParser.mjs';
+import {issueSourceBinding} from './externalWaterSourceBinding.mjs';
 
 export const SOURCE_PROOF_PATH='/api/admin/external-water-import/source-proof';
 const HOST='mvx-housing-api-test.mvx-system.workers.dev';
@@ -88,11 +89,21 @@ export async function handleIndependentSourceProof(ctx,Auth){
   try{
     const input=await boundedJSON(ctx.request);
     // Reject invalid period before decoding/expanding the uploaded file.
-    const period=await ctx.env.DB.prepare('SELECT id,status FROM water_reporting_periods WHERE id=? LIMIT 1')
+    const period=await ctx.env.DB.prepare('SELECT id,period_year,period_month,status FROM water_reporting_periods WHERE id=? LIMIT 1')
       .bind(input.period_id).first();
     if(!period||period.status!=='closed')return {ok:false,error:'period_not_closed',writeAuthorized:false};
     const bytes=decodeBase64Strict(input.source_xlsx_base64);
-    return await inspectIndependentSource({...input,period,bytes});
+    const proof=await inspectIndependentSource({...input,period,bytes});
+    // Optional new TEST secret; R21's read-only Verify remains functional if it is absent.
+    const secret=ctx.env?.EXTERNAL_WATER_SOURCE_BINDING_SECRET;
+    if(!secret)return {...proof,sourceBindingAvailable:false,sourceBindingToken:null};
+    const actorId=Number(admin.user_id);
+    if(!Number.isSafeInteger(actorId)||actorId<=0)fail('SOURCE_BINDING_ACTOR_REQUIRED');
+    const sourceBindingToken=await issueSourceBinding({secret,actorId,period,
+      source:{period_id:input.period_id,source_sha256:input.source_sha256,
+        source_rows_sha256:input.source_rows_sha256}});
+    return {...proof,sourceBindingAvailable:true,sourceBindingToken,
+      sourceBindingLifetimeSeconds:480};
   }catch(e){
     // Never echo raw parsing/Excel errors or source content to clients or logs.
     const known=e?.code;

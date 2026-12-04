@@ -79,6 +79,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
   const t = I18N[language] ?? I18N.en;
   const inputRef = useRef(null);
   const sourceBytesRef = useRef(null);
+  const sourceBindingRef = useRef(null);
   const [sourceProofPassed,setSourceProofPassed]=useState(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -102,7 +103,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
   const clear = () => {
     setPreview(null); setParsedSource(null); setError(''); setShowDetails(false); setOnlyHold(true); setSelectedName('');
     serverGeneration.current++;
-    sourceBytesRef.current=null;setSourceProofPassed(false);
+    sourceBytesRef.current=null;setSourceProofPassed(false);sourceBindingRef.current=null;
     setServerRequest(null); setServerResult(null); setPreparedResult(null); setAdminReview(null); setSelectedOrdinals([]); setSelectionDraft(null); setPilotCommitResult(null); setServerBusy(false); setServerError('');
     if (inputRef.current) inputRef.current.value = '';
   };
@@ -143,6 +144,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
       const proofPayload=await buildIndependentProofRequest({buffer:sourceBytesRef.current,serverRequest,hostname:window.location.hostname});
       const proofResponse=await api('/api/admin/external-water-import/source-proof',{method:'POST',body:JSON.stringify(proofPayload)});
       validateIndependentProofResponse(proofResponse);
+      sourceBindingRef.current=typeof proofResponse.sourceBindingToken==='string'?proofResponse.sourceBindingToken:null;
       if(generation!==serverGeneration.current)return;
       const response=await api(SERVER_PREVIEW_PATH,{method:'POST',body:JSON.stringify(serverRequest)});
       if(response?.error || response?.ok!==true)throw new Error('SERVER_PREVIEW_REJECTED');
@@ -158,7 +160,7 @@ export default function ExternalWaterImportPreview({language='lv', period, regis
     setServerError('');setAdminReview(null);setSelectedOrdinals([]);setSelectionDraft(null);setServerBusy(true);
     try{
       // Prepare only; the Commit endpoint is never called by this action.
-      const response=await api(SERVER_PREPARE_PATH,{method:'POST',body:JSON.stringify(serverRequest)});
+      const response=await api(SERVER_PREPARE_PATH,{method:'POST',body:JSON.stringify({...serverRequest,source_binding_token:sourceBindingRef.current})});
       if(response?.error || response?.ok!==true)throw new Error('SERVER_PREPARE_REJECTED');
       const prepared=safePreparedBatch(response);
       if(generation===serverGeneration.current)setPreparedResult(prepared);
