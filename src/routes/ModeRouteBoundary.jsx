@@ -1,3 +1,4 @@
+import { useFinancePreviewAccess } from "../finance/FinanceRoute";
 import {
   Navigate,
   useLocation,
@@ -30,12 +31,15 @@ export default function ModeRouteBoundary({
   const location =
     useLocation();
 
+  const financeAllowed = useFinancePreviewAccess();
   const roles =
     Array.isArray(
       me?.roles
     )
       ? me.roles
       : [];
+
+  if (location.pathname === "/finance" && financeAllowed) return children;
 
   if (
     isPathAllowedForMode(

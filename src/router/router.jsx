@@ -1,3 +1,4 @@
+import FinanceRoute from "../finance/FinanceRoute";
 import {
   createBrowserRouter,
 } from "react-router-dom";
@@ -105,6 +106,7 @@ export const router =
       ),
 
       children: [
+        { path: "finance", element: <FinanceRoute /> },
 
         {
           index: true,

@@ -1,3 +1,4 @@
+import { useFinancePreviewAccess } from "../finance/FinanceRoute";
 import {
   useLocation,
   useNavigate,
@@ -153,6 +154,8 @@ export default function Sidebar({
 
   const location =
     useLocation();
+
+  const financeAllowed = useFinancePreviewAccess();
 
   if (!me) {
     return null;
@@ -602,6 +605,11 @@ export default function Sidebar({
                 )
               }
               />
+            )}
+
+            {financeAllowed && (
+              <MenuButton title={({lv:"Finanses",en:"Finance",ru:"Финансы"})[language] || "Finance"}
+                active={isActivePath("/finance")} onClick={()=>{navigate("/finance");closeMobileSidebar();}} />
             )}
 
             {isRestorablePathForMode(
