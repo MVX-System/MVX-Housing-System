@@ -28,25 +28,149 @@ const DECIMAL = /^\d+(?:[.,]\d+)?$/;
 function fail(reason) { return {decision:'HOLD_SOURCE', reason, approved:false}; }
 
 /** No JS floating-point conversion is allowed, including for zero. */
-export function parseMilli(raw) {
+export function parseMilli(raw, {allowExcelFloatArtifact=false}={}) {
   if (raw === '' || raw === null) return {ok:true, milli:null};
   if (typeof raw !== 'string') return {ok:false, reason:'VALUE_NOT_EXACT_SOURCE_TEXT'};
   const s = raw.trim();
   if (!s) return {ok:true,milli:null};
   if (!DECIMAL.test(s)) return {ok:false,reason:'INVALID_DECIMAL'};
   const [integer, fraction=''] = s.replace(',','.').split('.');
-  if (fraction.slice(3).replace(/0/g,'').length) return {ok:false,reason:'EXCESS_PRECISION'};
   try {
-    const milli = BigInt(integer)*1000n + BigInt((fraction.slice(0,3)+'000').slice(0,3));
-    if(milli>BigInt(Number.MAX_SAFE_INTEGER)) return {ok:false,reason:'VALUE_TOO_LARGE'};
-    return {ok:true,milli:Number(milli)};
+    // Exact decimal arithmetic, never binary floating point. A numerical
+    // Excel tail may differ from 0.001 m3 by at most 1e-13 m3. The tail
+    // is not silently discarded: the caller must also prove the exact
+    // source provenance note EXCESS_PRECISION (see provenance gate below).
+    const scale=10n**BigInt(fraction.length);
+    const decimalUnits=BigInt(integer)*scale+BigInt(fraction||'0');
+    const scaledMilli=decimalUnits*1000n;
+    const nearestMilli=(scaledMilli+scale/2n)/scale;
+    if(nearestMilli>BigInt(Number.MAX_SAFE_INTEGER))
+      return {ok:false,reason:'VALUE_TOO_LARGE'};
+    const delta=scaledMilli>=nearestMilli*scale
+      ? scaledMilli-nearestMilli*scale : nearestMilli*scale-scaledMilli;
+    if(delta===0n) return {ok:true,milli:Number(nearestMilli),normalizedFloatArtifact:false};
+    // Only precision residues with at least 13 fractional digits are eligible.
+    // 1e-13 m3 is 1e-10 of a milli-unit; no near-0.001 rounding is allowed.
+    if(!allowExcelFloatArtifact || fraction.length<13 || delta*10000000000000n>scale*1000n)
+      return {ok:false,reason:'EXCESS_PRECISION'};
+    return {ok:true,milli:Number(nearestMilli),normalizedFloatArtifact:true};
   } catch {return {ok:false,reason:'INVALID_DECIMAL'};}
+}
+/** Source-only note is not proof: exact raw decimal is always revalidated.
+ * Without this one explicit parser note, parseMilli retains its strict legacy
+ * EXCESS_PRECISION rejection. Rounding never applies to other source defects.
+ */
+export function parseSourceMilli(source) {
+  const notes=source?.source_notes;
+  const marked=Array.isArray(notes)&&notes.includes('EXCESS_PRECISION');
+  return parseMilli(source?.reading_value,{allowExcelFloatArtifact:marked});
 }
 function periodText(year, month) {return `${year}-${String(month).padStart(2,'0')}`;}
 function prevMonth(year, month) {return month===1 ? periodText(year-1,12) : periodText(year,month-1);}
 function datePart(v) {return String(v??'').slice(0,7);}
 function comparableMeterType(s) {const t=String(s??'').trim().toLowerCase(); return t==='cold'||t==='hot'?t:null;}
 function distinctReasons(rows){return [...new Set(rows.map(x=>x.reason))];}
+/** R23.4B.4 — The browser XLSX parser correctly annotates every cached
+ * formula serial with FORMULA_SERIAL_CACHE_REQUIRES_REVIEW. This single marker
+ * is a *provenance indicator*, not a second unrelated source defect. Only
+ * the exact marker, only for FORMULA_CACHE, may proceed to the independent
+ * unique-active-meter corroboration below. All other notes remain HOLD.
+ */
+export function isAllowedRegistryReviewProvenance(source, parsedValue=null) {
+  const notes=source?.source_notes;
+  if(!Array.isArray(notes) || notes.some(x=>typeof x!=='string')) return false;
+  // Never allow an imprecise raw value to bypass source-only review by
+  // omitting the corresponding client source note. The note alone is also
+  // insufficient: exact raw decimal arithmetic must verify the tiny residue.
+  const hasPrecision=notes.includes('EXCESS_PRECISION');
+  if(hasPrecision !== (parsedValue?.normalizedFloatArtifact===true)) return false;
+  const hasFormula=notes.includes('FORMULA_SERIAL_CACHE_REQUIRES_REVIEW');
+  if(hasFormula && source?.source_serial_origin!=='FORMULA_CACHE') return false;
+  if(new Set(notes).size!==notes.length) return false;
+  if(notes.some(x=>x!=='EXCESS_PRECISION' && x!=='FORMULA_SERIAL_CACHE_REQUIRES_REVIEW')) return false;
+  // Formula serial must still be corroborated with the complete active
+  // registry below. Two distinct, independently revalidated provenance
+  // notes are permitted; arbitrary XLSX review markers remain HOLD.
+  return true;
+}
+/** R23.4B.3: formula-cache serials are NOT trusted source data. Permit
+ * a registry-backed identity ONLY if the server-loaded complete D1 meter
+ * registry proves an exactly unique active apartment+slot+type+serial meter.
+ * This function never verifies workbook content and never authorizes writes.
+ */
+export function isUniqueActiveRegistryFormulaIdentity(source, meters) {
+  if (!Array.isArray(meters) || source?.source_serial_origin !== 'FORMULA_CACHE') return false;
+  const apt=key(source.apartment_number), serial=key(source.serial_number), slot=key(source.source_slot);
+  const type=comparableMeterType(source.type);
+  if (!apt || !serial || !SLOT.test(slot) || !type || type !== (slot[0]==='A'?'cold':'hot')) return false;
+  const exact=meters.filter(m=>key(m.apartment_number)===apt && key(m.serial_number)===serial);
+  if (exact.length!==1) return false; // Historical and inactive collisions fail closed.
+  const matched=exact[0];
+  if (!Number.isSafeInteger(Number(matched.meter_id)) || Number(matched.meter_id)<=0 ||
+      Number(matched.active)!==1 || key(matched.source_slot)!==slot ||
+      comparableMeterType(matched.type)!==type) return false;
+  // Another active meter assigned to the same apartment+physical slot is a conflict,
+  // even when its serial differs from the cached serial.
+  const activeSlot=meters.filter(m=>key(m.apartment_number)===apt &&
+    key(m.source_slot)===slot && Number(m.active)===1);
+  return activeSlot.length===1 && activeSlot[0]===matched;
+}
+/**
+ * R23.4A.3 — Server-authoritative selection of a previous-month reading.
+ *
+ * D1 period metadata MUST come from a trusted LEFT JOIN with
+ * water_reporting_periods, never from XLSX or a browser-supplied field.
+ * Only a unique month-end reading is accepted first (R23.2 invariant).
+ * If there is no month-end reading, a unique explicitly linked previous
+ * reporting-period reading may be accepted, even when its legacy
+ * reading_date overlaps another month. Any ambiguity remains HOLD.
+ */
+function hasPeriodMetadata(row) {
+  return row && row.reading_period_year !== undefined &&
+    row.reading_period_year !== null &&
+    row.reading_period_month !== undefined &&
+    row.reading_period_month !== null;
+}
+function isLinkedToPreviousPeriod(row, prior) {
+  if (!hasPeriodMetadata(row)) return false;
+  const [year, month] = prior.split('-').map(Number);
+  return Number.isSafeInteger(Number(row.reporting_period_id)) &&
+    Number(row.reporting_period_id) > 0 &&
+    Number(row.reading_period_year) === year &&
+    Number(row.reading_period_month) === month;
+}
+/** Include only relevant active records; unknown legacy period metadata falls
+ * back to date membership. Any other period with a date in the previous
+ * calendar month is retained to detect conflicts rather than hidden.
+ */
+export function collectPreviousMonthReadings(history, prior) {
+  if (!Array.isArray(history) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(prior))
+    throw new TypeError('INVALID_PREVIOUS_MONTH_INPUT');
+  return history.filter(row => row.status === 'active' &&
+    (datePart(row.reading_date) === prior || isLinkedToPreviousPeriod(row,prior)));
+}
+export function selectPreviousMonthReading(previous, prior) {
+  if (!Array.isArray(previous) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(prior))
+    throw new TypeError('INVALID_PREVIOUS_MONTH_INPUT');
+  if (previous.length === 0) return {ambiguous:false, row:null};
+  // Refuse an explicitly mislinked one-reading history even though its date matches.
+  if (previous.length === 1) {
+    const only=previous[0];
+    return hasPeriodMetadata(only) && !isLinkedToPreviousPeriod(only,prior)
+      ? {ambiguous:true,row:null} : {ambiguous:false,row:only};
+  }
+  const [year, month] = prior.split('-').map(Number);
+  const monthEnd = `${prior}-${String(new Date(Date.UTC(year,month,0)).getUTCDate()).padStart(2,'0')}`;
+  const finalRows=previous.filter(r=>String(r.reading_date??'').slice(0,10)===monthEnd);
+  if (finalRows.length === 1) {
+    const chosen=finalRows[0];
+    return hasPeriodMetadata(chosen) && !isLinkedToPreviousPeriod(chosen,prior)
+      ? {ambiguous:true,row:null} : {ambiguous:false,row:chosen};
+  }
+  if (finalRows.length > 1) return {ambiguous:true,row:null};
+  const linked=previous.filter(r=>isLinkedToPreviousPeriod(r,prior));
+  return linked.length===1 ? {ambiguous:false,row:linked[0]} : {ambiguous:true,row:null};
+}
 
 /** Pure function, safe to test with synthetic values. Authority arrays must come only from D1. */
 export function classifyServerPreview({input,period,meters,readings}) {
@@ -68,7 +192,7 @@ export function classifyServerPreview({input,period,meters,readings}) {
     const posKey=`${r.source_row}:${key(r.source_slot)}`;
     if(positionSeen.has(posKey)) throw new Error('DUPLICATE_SOURCE_POSITION');
     positionSeen.add(posKey);
-    const val = parseMilli(r.reading_value);
+    const val = parseSourceMilli(r);
     if(val.ok && val.milli===null) continue;
     for(const dk of [`i:${key(r.apartment_number)}\u0000${key(r.serial_number)}`, `s:${key(r.apartment_number)}\u0000${key(r.source_slot)}`]){
       duplicates.set(dk,(duplicates.get(dk)||0)+1);
@@ -81,16 +205,21 @@ export function classifyServerPreview({input,period,meters,readings}) {
   }
   const output=[]; const counts={SKIP_BLANK:0,HOLD_SOURCE:0,HOLD_MVX:0,KEEP_MVX:0,SAME_VALUE:0,MATCHED_PENDING_POLICY:0};
   for(const r of sourceRows){
-    const v = parseMilli(r.reading_value); let d;
+    const v = parseSourceMilli(r); let d;
     const slot=key(r.source_slot), serial=key(r.serial_number), apt=key(r.apartment_number);
     const type=comparableMeterType(r.type);
     const reasons = r.source_notes;
     if(v.ok&&v.milli===null) d=Array.isArray(reasons)&&reasons.length ? fail('SOURCE_REQUIRES_REVIEW') : {decision:'SKIP_BLANK',reason:'BLANK',approved:false};
     else if(!v.ok) d=fail(v.reason);
     else if(!apt||!serial||!SLOT.test(slot)||!type||type!==(slot[0]==='A'?'cold':'hot')) d=fail('INVALID_SOURCE_IDENTITY');
-    else if(!['TEXT','NUMBER'].includes(r.source_serial_origin)) d=fail('UNTRUSTED_SERIAL_ORIGIN');
-    else if(!Array.isArray(reasons)||reasons.some(x=>typeof x!=='string')||reasons.length) d=fail('SOURCE_REQUIRES_REVIEW');
+    else if(!['TEXT','NUMBER','FORMULA_CACHE'].includes(r.source_serial_origin)) d=fail('UNTRUSTED_SERIAL_ORIGIN');
+    else if(!isAllowedRegistryReviewProvenance(r,v)) d=fail('SOURCE_REQUIRES_REVIEW');
     else if(duplicates.get(`i:${apt}\u0000${serial}`)>1||duplicates.get(`s:${apt}\u0000${slot}`)>1) d=fail('DUPLICATE_SOURCE_IDENTITY_OR_SLOT');
+    // Fail closed on any formula-cache serial not independently corroborated
+    // against the server's complete active meter registry. Other hold categories
+    // (bad precision, invalid source, notes and duplicates) take priority.
+    else if(r.source_serial_origin==='FORMULA_CACHE' &&
+      !isUniqueActiveRegistryFormulaIdentity(r,meters)) d=fail('UNTRUSTED_SERIAL_ORIGIN');
     else {
       const group=matches.get(`${apt}\u0000${serial}`)||[];
       if(group.length!==1) d={decision:'HOLD_MVX',reason:group.length?'AMBIGUOUS_METER_IDENTITY':'METER_NOT_FOUND',approved:false};
@@ -101,9 +230,11 @@ export function classifyServerPreview({input,period,meters,readings}) {
           const history=byMeter.get(Number(m.meter_id))||[];
           // Reject collisions regardless of 'active' status, including legacy records.
           const current=history.filter(x=>Number(x.reporting_period_id)===Number(period.id)||datePart(x.reading_date)===ym);
-          const previous=history.filter(x=>datePart(x.reading_date)===prior && x.status==='active');
-          const prev=previous.length===1&&Number.isSafeInteger(previous[0].reading_value)?previous[0].reading_value:null;
-          if(previous.length>1) d={decision:'HOLD_MVX',reason:'AMBIGUOUS_PREVIOUS_READINGS',approved:false};
+          const previous=collectPreviousMonthReadings(history,prior);
+          const selectedPrevious=selectPreviousMonthReading(previous,prior);
+          const prev=selectedPrevious.row&&Number.isSafeInteger(selectedPrevious.row.reading_value)
+            ? selectedPrevious.row.reading_value:null;
+          if(selectedPrevious.ambiguous) d={decision:'HOLD_MVX',reason:'AMBIGUOUS_PREVIOUS_READINGS',approved:false};
           else {
             const assessed=assessServerRow({source:{apartment_number:apt,serial_number:serial,source_slot:slot,type,reading_milli:v.milli},
               meter:{apartment_number:m.apartment_number,serial_number:m.serial_number,source_slot:m.source_slot,type:m.type,active:m.active},
@@ -176,7 +307,16 @@ export async function handleExternalPreview(ctx,Auth){
     if(!period||period.status!=='closed')return {ok:false,error:'period_not_closed'};
     const ym=periodText(period.period_year,period.period_month),prior=prevMonth(period.period_year,period.period_month);
     const mr=await ctx.env.DB.prepare(`SELECT wm.id AS meter_id,a.number AS apartment_number,wm.serial_number,wm.source_slot,wm.type,wm.active FROM water_meters wm JOIN apartments a ON a.id=wm.apartment_id`).all();
-    const rr=await ctx.env.DB.prepare(`SELECT meter_id,reading_value,reading_date,reporting_period_id,status FROM water_meter_readings WHERE reporting_period_id=? OR substr(reading_date,1,7) IN (?,?)`).bind(period.id,ym,prior).all();
+    // Period metadata is trusted only when obtained from the D1 reporting-period table.
+    // Include previous-period-linked legacy records even if their reading_date is misdated.
+    const [priorYear,priorMonth]=prior.split('-').map(Number);
+    const rr=await ctx.env.DB.prepare(`SELECT r.meter_id,r.reading_value,r.reading_date,r.reporting_period_id,r.status,
+      p.period_year AS reading_period_year,p.period_month AS reading_period_month
+      FROM water_meter_readings r
+      LEFT JOIN water_reporting_periods p ON p.id=r.reporting_period_id
+      WHERE r.reporting_period_id=? OR substr(r.reading_date,1,7) IN (?,?)
+        OR (p.period_year=? AND p.period_month=?)`)
+      .bind(period.id,ym,prior,priorYear,priorMonth).all();
     let data;
     try{data=classifyServerPreview({input,period,meters:mr.results||[],readings:rr.results||[]});}
     catch{return {ok:false,error:'source_validation_failed'};}

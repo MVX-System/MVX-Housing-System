@@ -1,4 +1,5 @@
 import {registerProdExternalImportRoutes} from './src/utils/externalWaterImportProdRoutes.mjs';
+import {registerPR10K8PreviewOnlyRoute} from './src/utils/pr10k8UniversalPreviewRoute.mjs';
 export default {
   async fetch(request, env, ctx) {
     return await App.handle(request, env);
@@ -30190,3 +30191,4 @@ Router.register(
 
 // PR-10K PROD R8: all four endpoints are gated OFF by default.
 registerProdExternalImportRoutes({Router,Auth});
+registerPR10K8PreviewOnlyRoute({Router,Auth});

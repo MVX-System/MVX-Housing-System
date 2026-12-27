@@ -3,7 +3,7 @@
  * Prepared items / meters / readings / period / actor must be authenticated D1 data.
  */
 import {buildServerPreparePlan} from './externalWaterImportPrepareBatch.mjs';
-import {parsePreviewRequest} from './externalWaterImportServer.mjs';
+import {parsePreviewRequest,selectPreviousMonthReading,collectPreviousMonthReadings,isUniqueActiveRegistryFormulaIdentity} from './externalWaterImportServer.mjs';
 import {externalExcelReadingDateFromPeriod} from './externalWaterImportMonthEndPolicy.mjs';
 
 const positive=v=>Number.isSafeInteger(v)&&v>0;
@@ -58,9 +58,15 @@ export async function buildAdministratorCommitReview({source:rawSource,batch,ite
        item.reading_milli<item.previous_reading_milli)reject('INVALID_APPROVABLE_ITEM');
     const meter=byMeter.get(item.meter_id),row=source.rows[item.source_ordinal];
     if(!meter||Number(meter.active)!==1||!row||upper(row.apartment_number)!==upper(meter.apartment_number)||
-      upper(row.serial_number)!==upper(meter.serial_number)||upper(row.source_slot)!==upper(meter.source_slot))reject('METER_IDENTITY_CHANGED');
-    const prev=readings.filter(r=>Number(r.meter_id)===item.meter_id&&r.status==='active'&&String(r.reading_date).slice(0,7)===previousYM);
-    if(prev.length!==1||Number(prev[0].id)!==item.previous_reading_id||Number(prev[0].reading_value)!==item.previous_reading_milli)
+      upper(row.serial_number)!==upper(meter.serial_number)||upper(row.source_slot)!==upper(meter.source_slot)||
+      String(row.type).trim().toLowerCase()!==String(meter.type).trim().toLowerCase())reject('METER_IDENTITY_CHANGED');
+    // Registry corroboration must remain unique at administrator review time.
+    if(row.source_serial_origin==='FORMULA_CACHE' &&
+       !isUniqueActiveRegistryFormulaIdentity(row,meters))reject('FORMULA_REGISTRY_IDENTITY_CHANGED');
+    const prev=collectPreviousMonthReadings(readings.filter(r=>Number(r.meter_id)===item.meter_id),previousYM);
+    const selected=selectPreviousMonthReading(prev,previousYM);
+    if(selected.ambiguous||!selected.row||Number(selected.row.id)!==item.previous_reading_id||
+       Number(selected.row.reading_value)!==item.previous_reading_milli)
       reject('PREVIOUS_READING_CHANGED');
     if(readings.some(r=>Number(r.meter_id)===item.meter_id&&(Number(r.reporting_period_id)===Number(period.id)||String(r.reading_date).slice(0,7)===date.slice(0,7))))
       reject('EXISTING_READING_WINS');

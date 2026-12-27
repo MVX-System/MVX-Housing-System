@@ -4,7 +4,7 @@
  * This module is incapable of inserting water_meter_readings and does not select reading_date.
  * B5E.10: PREPARE v2 captures trusted previous reading ID+millis per approvable item.
  */
-import { classifyServerPreview, parsePreviewRequest, parseMilli } from './externalWaterImportServer.mjs';
+import { classifyServerPreview, parsePreviewRequest, parseSourceMilli, selectPreviousMonthReading, collectPreviousMonthReadings, isUniqueActiveRegistryFormulaIdentity } from './externalWaterImportServer.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const REASON = /^[A-Z][A-Z0-9_]{1,127}$/;
@@ -31,16 +31,16 @@ function exactServerMeter(source, meters) {
     reject('PENDING_METER_CHANGED');
   return Number(meter.meter_id);
 }
-/** Snapshot only a uniquely active previous-month reading from trusted D1 arrays.
+/** Snapshot the uniquely selected active previous-month reading from trusted D1 arrays.
  * Never derive previous reading IDs or values from browser source rows.
  */
 function trustedPreviousSnapshot({meterId,period,readings}) {
   const y=Number(period.period_year),m=Number(period.period_month);
   const prev=m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,'0')}`;
-  const prior=readings.filter(r=>Number(r.meter_id)===meterId && r.status==='active' &&
-    String(r.reading_date??'').slice(0,7)===prev);
-  if (prior.length!==1) reject('PREVIOUS_READING_NOT_UNIQUE');
-  const item=prior[0],id=Number(item.id),milli=Number(item.reading_value);
+  const prior=collectPreviousMonthReadings(readings.filter(r=>Number(r.meter_id)===meterId),prev);
+  const selected=selectPreviousMonthReading(prior,prev);
+  if (selected.ambiguous || !selected.row) reject('PREVIOUS_READING_NOT_UNIQUE');
+  const item=selected.row,id=Number(item.id),milli=Number(item.reading_value);
   if (!validId(id)||!Number.isSafeInteger(milli)||milli<0)
     reject('TRUSTED_PREVIOUS_SNAPSHOT_UNAVAILABLE');
   return Object.freeze({previous_reading_id:id,previous_reading_milli:milli});
@@ -70,10 +70,13 @@ export async function buildServerPreparePlan({input:requestBody, period, meters,
     let meterId = null, readingMilli = null;
     let previousId=null, previousMilli=null;
     if (out.status === 'MATCHED_PENDING_POLICY') {
+      // Do not trust an earlier Preview: revalidate formula identity from D1.
+      if (row.source_serial_origin==='FORMULA_CACHE' &&
+          !isUniqueActiveRegistryFormulaIdentity(row,meters)) reject('FORMULA_REGISTRY_IDENTITY_NOT_UNIQUE');
       meterId = exactServerMeter(row, meters);
       if (seenMeterIds.has(meterId)) reject('DUPLICATE_APPROVABLE_METER');
       seenMeterIds.add(meterId);
-      const p = parseMilli(row.reading_value);
+      const p = parseSourceMilli(row);
       if (!p.ok || !Number.isSafeInteger(p.milli) || p.milli < 0) reject('UNSAFE_VALUE');
       readingMilli = p.milli;
       const snapshot=trustedPreviousSnapshot({meterId,period,readings});
